@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   turnstile_enabled: "0",
   turnstile_site_key: "",
   turnstile_secret_key: "",
+  // 供货 API 总开关
+  supply_api_enabled: "0",
 };
 
 export type Settings = typeof DEFAULT_SETTINGS & { jwt_secret: string };

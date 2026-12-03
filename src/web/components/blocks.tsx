@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 
 export interface CatalogProduct {
   id: number; category_id: number; name: string; summary: string; cover: string; price: number; original_price: number;
-  delivery_type: string; sales: number; stock: number; has_wholesale: boolean;
+  delivery_type: string; sales: number; stock: number; has_wholesale: boolean; has_options?: boolean; price_to?: number;
 }
 export interface Catalog {
   categories: { id: number; name: string; icon: string }[];
@@ -277,7 +277,8 @@ function ProductItem({ p, theme, layout }: { p: CatalogProduct; theme: Theme; la
   const price = (
     <div className="flex items-baseline gap-1.5 whitespace-nowrap">
       <span className={cn("text-lg font-semibold", priceCls)}>{yuan(p.price)}</span>
-      {p.original_price > p.price && <span className="text-muted-foreground text-xs line-through">{yuan(p.original_price)}</span>}
+      {(p.price_to ?? p.price) > p.price && <span className="text-muted-foreground text-xs">起</span>}
+      {!p.has_options && p.original_price > p.price && <span className="text-muted-foreground text-xs line-through">{yuan(p.original_price)}</span>}
     </div>
   );
 

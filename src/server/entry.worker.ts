@@ -3,6 +3,8 @@ import { createApp } from "./app";
 import { ensureSchema, normalizeParam } from "./db";
 import type { DB, Platform } from "./platform";
 import { expireOrders } from "./services/order";
+import { processUpstreamQueue } from "./services/fulfill";
+import { syncDueSources } from "./services/upstream";
 
 interface Env {
   DB: D1Database;
@@ -58,6 +60,8 @@ function makePlatform(env: Env, ctx: ExecutionContext): Platform {
       );
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    // CF-Connecting-IP 由 Cloudflare 设置，客户端无法伪造
+    clientIp: (c) => c.req.header("cf-connecting-ip") || "",
   };
 }
 
@@ -72,5 +76,7 @@ export default {
     const platform = makePlatform(env, ctx);
     await ensureSchema(platform.db, env.DB);
     await expireOrders(platform.db);
+    await processUpstreamQueue(platform);
+    await syncDueSources(platform);
   },
 } satisfies ExportedHandler<Env>;

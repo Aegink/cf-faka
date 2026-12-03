@@ -23,6 +23,10 @@ const ChannelsPage = lazy(() => import("@/pages/admin/channels"));
 const SettingsPage = lazy(() => import("@/pages/admin/settings"));
 const MigratePage = lazy(() => import("@/pages/admin/migrate"));
 const DesignPage = lazy(() => import("@/pages/admin/design"));
+const SupplyPage = lazy(() => import("@/pages/admin/supply"));
+const NotifyPage = lazy(() => import("@/pages/admin/notify"));
+const UpstreamPage = lazy(() => import("@/pages/admin/upstream"));
+const ProductSetupPage = lazy(() => import("@/pages/admin/product-setup"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -47,6 +51,10 @@ createRoot(document.getElementById("root")!).render(
               <Route path="coupons" element={<CouponsPage />} />
               <Route path="channels" element={<ChannelsPage />} />
               <Route path="design" element={<DesignPage />} />
+              <Route path="supply" element={<SupplyPage />} />
+              <Route path="notify" element={<NotifyPage />} />
+              <Route path="upstream" element={<UpstreamPage />} />
+              <Route path="products/:id/setup" element={<ProductSetupPage />} />
               <Route path="migrate" element={<MigratePage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>

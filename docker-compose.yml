@@ -10,3 +10,5 @@ services:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
+      # 放在 Nginx / Caddy 等反向代理后面时取消注释，用于获取买家真实 IP
+      # - TRUST_PROXY=1

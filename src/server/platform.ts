@@ -48,6 +48,8 @@ export interface Platform {
   sendMail(smtp: SmtpConfig, msg: MailMessage): Promise<void>;
   /** 在请求结束后继续执行的任务（Workers 的 waitUntil） */
   waitUntil(p: Promise<unknown>): void;
+  /** 获取客户端真实 IP（各平台可信来源不同，不能直接信任任意请求头） */
+  clientIp(c: { req: { header(name: string): string | undefined }; env?: any }): string;
 }
 
 export type AppEnv = {

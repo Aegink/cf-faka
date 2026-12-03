@@ -18,6 +18,7 @@ import { useAsync } from "@/lib/use-async";
 export default function CardsPage() {
   const [sp, setSp] = useSearchParams();
   const productId = sp.get("product_id") || "";
+  const optionId = sp.get("option_id") || "";
   const [status, setStatus] = useState("0");
   const [kw, setKw] = useState("");
   const [query, setQuery] = useState("");
@@ -25,18 +26,29 @@ export default function CardsPage() {
   const [selected, setSelected] = useState<number[]>([]);
   const { data: products } = useAsync(() => api<{ id: number; name: string; delivery_type: string }[]>("/api/admin/products"));
   const { data, reload } = useAsync(
-    () => api<{ rows: any[]; total: number }>(`/api/admin/cards?product_id=${productId}&status=${status}&keyword=${encodeURIComponent(query)}&page=${page}&size=50`),
-    [productId, status, query, page],
+    () => api<{ rows: any[]; total: number }>(`/api/admin/cards?product_id=${productId}&option_id=${optionId}&status=${status}&keyword=${encodeURIComponent(query)}&page=${page}&size=50`),
+    [productId, optionId, status, query, page],
   );
 
   const [importOpen, setImportOpen] = useState(false);
-  const [importForm, setImportForm] = useState({ product_id: "", content: "", is_loop: false, dedupe: true, separator: "line" });
+  const [importForm, setImportForm] = useState({ product_id: "", option_id: "", content: "", is_loop: false, dedupe: true, separator: "line" });
+  // 当前商品中使用卡密发货的规格/附加项
+  const { data: setup } = useAsync(
+    () => (productId ? api<{ options: { id: number; name: string; kind: string; delivery_type: string }[] }>(`/api/admin/products/${productId}/setup`) : Promise.resolve({ options: [] })),
+    [productId],
+  );
+  const { data: importSetup } = useAsync(
+    () => (importForm.product_id ? api<{ options: { id: number; name: string; kind: string; delivery_type: string }[] }>(`/api/admin/products/${importForm.product_id}/setup`) : Promise.resolve({ options: [] })),
+    [importForm.product_id],
+  );
+  const autoOptions = (setup?.options || []).filter((o) => o.delivery_type === "auto");
+  const importOptions = (importSetup?.options || []).filter((o) => o.delivery_type === "auto");
   const [importing, setImporting] = useState(false);
 
   const doImport = async () => {
     setImporting(true);
     try {
-      const r = await api<{ imported: number }>("/api/admin/cards/import", { json: { ...importForm, product_id: Number(importForm.product_id) } });
+      const r = await api<{ imported: number }>("/api/admin/cards/import", { json: { ...importForm, product_id: Number(importForm.product_id), option_id: Number(importForm.option_id || 0) } });
       toast.success(`成功导入 ${r.imported} 条卡密`);
       setImportOpen(false);
       setImportForm((f) => ({ ...f, content: "" }));
@@ -59,14 +71,14 @@ export default function CardsPage() {
           <>
             {productId && (
               <Button variant="outline" onClick={async () => {
-                const res = await fetch(`/api/admin/cards/export?product_id=${productId}`, { headers: { authorization: `Bearer ${getAdminToken()}` } });
+                const res = await fetch(`/api/admin/cards/export?product_id=${productId}&option_id=${optionId || 0}`, { headers: { authorization: `Bearer ${getAdminToken()}` } });
                 const a = document.createElement("a");
                 a.href = URL.createObjectURL(await res.blob());
                 a.download = `cards-${productId}.txt`;
                 a.click();
               }}><Download />导出未售</Button>
             )}
-            <Button onClick={() => { setImportForm((f) => ({ ...f, product_id: productId || String(products?.find((p) => p.delivery_type === "auto")?.id || "") })); setImportOpen(true); }}>
+            <Button onClick={() => { setImportForm((f) => ({ ...f, product_id: productId || String(products?.[0]?.id || ""), option_id: optionId })); setImportOpen(true); }}>
               <Upload />导入卡密
             </Button>
           </>
@@ -74,6 +86,10 @@ export default function CardsPage() {
       />
       <div className="mb-4 flex flex-wrap gap-2">
         <SimpleSelect className="w-56" value={productId} onChange={(v) => { setSp(v ? { product_id: v } : {}); setPage(1); }} options={productOptions} />
+        {autoOptions.length > 0 && (
+          <SimpleSelect className="w-40" value={optionId} onChange={(v) => { setSp(v ? { product_id: productId, option_id: v } : { product_id: productId }); setPage(1); }}
+            options={[{ value: "", label: "商品本身" }, ...autoOptions.map((o) => ({ value: String(o.id), label: `${o.kind === "multi" ? "附加：" : "规格："}${o.name}` }))]} />
+        )}
         <SimpleSelect className="w-32" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={[{ value: "all", label: "全部状态" }, { value: "0", label: "未售出" }, { value: "1", label: "已售出" }]} />
         <div className="flex gap-2">
           <Input className="w-56" placeholder="搜索卡密内容" value={kw} onChange={(e) => setKw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (setQuery(kw), setPage(1))} />
@@ -111,7 +127,7 @@ export default function CardsPage() {
                   <Checkbox checked={selected.includes(c.id)} onCheckedChange={(v) => setSelected((s) => (v ? [...s, c.id] : s.filter((x) => x !== c.id)))} />
                 </TableCell>
                 <TableCell className="max-w-80 truncate font-mono text-xs" title={c.content}>{c.content}</TableCell>
-                <TableCell className="max-w-40 truncate">{c.product_name}</TableCell>
+                <TableCell className="max-w-40 truncate">{c.product_name}{c.option_name && <span className="text-muted-foreground"> · {c.option_name}</span>}</TableCell>
                 <TableCell>
                   {c.is_loop ? <Badge variant="secondary">循环</Badge> : c.status === 0 ? <Badge>未售</Badge> : <Badge variant="outline">已售</Badge>}
                 </TableCell>
@@ -133,9 +149,15 @@ export default function CardsPage() {
           </DialogHeader>
           <div className="grid gap-4">
             <Field label="商品">
-              <SimpleSelect value={importForm.product_id} onChange={(v) => setImportForm({ ...importForm, product_id: v })}
-                options={(products || []).filter((p) => p.delivery_type === "auto").map((p) => ({ value: String(p.id), label: p.name }))} placeholder="选择商品" />
+              <SimpleSelect value={importForm.product_id} onChange={(v) => setImportForm({ ...importForm, product_id: v, option_id: "" })}
+                options={(products || []).map((p) => ({ value: String(p.id), label: p.name }))} placeholder="选择商品" />
             </Field>
+            {importOptions.length > 0 && (
+              <Field label="导入到" hint="该商品有使用卡密发货的规格/附加项，请选择卡密属于哪一个">
+                <SimpleSelect value={importForm.option_id} onChange={(v) => setImportForm({ ...importForm, option_id: v })}
+                  options={[{ value: "", label: "商品本身（无规格）" }, ...importOptions.map((o) => ({ value: String(o.id), label: `${o.kind === "multi" ? "附加项" : "规格"}：${o.name}` }))]} />
+              </Field>
+            )}
             <Field label={`卡密内容（${lineCount} 条）`}>
               <Textarea rows={10} className="font-mono text-xs" value={importForm.content} onChange={(e) => setImportForm({ ...importForm, content: e.target.value })} />
             </Field>

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Loader2, Minus, Package, Plus, TicketPercent } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,10 @@ interface Product {
   id: number; name: string; summary: string; description: string; cover: string; price: number; original_price: number;
   delivery_type: string; stock: number; min_qty: number; max_qty: number; buy_prompt: string; input_label: string; sales: number;
   wholesale: { qty: number; price: number }[];
+  options: ProductOption[];
+  addons: ProductOption[];
 }
+interface ProductOption { id: number; name: string; price: number; stock: number; delivery_type: string }
 
 export default function ProductPage() {
   const { id } = useParams();
@@ -36,25 +40,35 @@ export default function ProductPage() {
   const [coupon, setCoupon] = useState("");
   const [couponInfo, setCouponInfo] = useState<{ type: string; value: number } | null>(null);
   const [channel, setChannel] = useState<number | null>(null);
+  const [optionId, setOptionId] = useState<number | null>(null);
+  const [addonIds, setAddonIds] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [captcha, setCaptcha] = useState("");
   const captchaRef = useRef<TurnstileHandle>(null);
   const needCaptcha = info?.site.turnstile_enabled === "1" && !!info.site.turnstile_site_key;
 
   useEffect(() => {
-    if (p) setQty(Math.max(1, p.min_qty));
+    if (!p) return;
+    setQty(Math.max(1, p.min_qty));
+    // 默认选中第一个有货的规格
+    setOptionId(p.options?.find((o) => o.stock > 0)?.id ?? null);
   }, [p]);
   useEffect(() => {
     if (info?.channels.length && channel === null) setChannel(info.channels[0].id);
   }, [info, channel]);
 
-  const maxQty = p ? Math.min(p.max_qty > 0 ? p.max_qty : Infinity, p.stock) : 1;
+  const option = p?.options?.find((o) => o.id === optionId) || null;
+  const addons = p?.addons?.filter((a) => addonIds.includes(a.id)) || [];
+  const hasOptions = !!p?.options?.length;
+  const stock = p ? Math.min(hasOptions ? (option?.stock ?? 0) : p.stock, ...addons.map((a) => a.stock)) : 0;
+  const maxQty = p ? Math.min(p.max_qty > 0 ? p.max_qty : Infinity, stock) : 1;
   const unit = useMemo(() => {
     if (!p) return 0;
     let u = p.price;
-    for (const w of p.wholesale) if (qty >= w.qty) u = w.price;
-    return u;
-  }, [p, qty]);
+    if (option) u = option.price;
+    else for (const w of p.wholesale) if (qty >= w.qty) u = w.price;
+    return u + addons.reduce((sum, a) => sum + a.price, 0);
+  }, [p, qty, option, addons]);
   const subtotal = unit * qty;
   const discount = couponInfo ? Math.min(subtotal, couponInfo.type === "percent" ? Math.floor((subtotal * couponInfo.value) / 100) : couponInfo.value) : 0;
   const total = subtotal - discount;
@@ -77,6 +91,7 @@ export default function ProductPage() {
 
   const submit = async () => {
     if (!contact.trim()) return toast.error(emailMode ? "请填写邮箱" : "请填写联系方式");
+    if (hasOptions && !option) return toast.error("请选择规格");
     if (p.input_label && !input.trim()) return toast.error(`请填写${p.input_label}`);
     if (total > 0 && !channel) return toast.error("请选择支付方式");
     if (needCaptcha && !captcha) return toast.error("请先完成人机验证");
@@ -87,6 +102,7 @@ export default function ProductPage() {
         json: {
           product_id: p.id, quantity: qty, contact: contact.trim(), query_password: password, buyer_input: input,
           coupon: couponInfo ? coupon.trim() : "", channel_id: channel, turnstile_token: captcha,
+          option_id: option?.id, addon_ids: addons.map((a) => a.id),
         },
       });
       rememberOrder(r.order_no, r.token);
@@ -100,7 +116,7 @@ export default function ProductPage() {
     }
   };
 
-  const soldOut = p.stock <= 0;
+  const soldOut = p.stock <= 0 || (hasOptions && !!option && option.stock <= 0);
 
   return (
     <div className="grid gap-6 lg:grid-cols-5">
@@ -125,16 +141,16 @@ export default function ProductPage() {
           <CardHeader className="gap-3">
             <div className="flex flex-wrap gap-2">
               <Badge variant="secondary">{p.delivery_type === "manual" ? "人工发货" : "自动发货"}</Badge>
-              <Badge variant="outline">{soldOut ? "已售罄" : p.stock >= 999999 ? "库存充足" : `库存 ${p.stock}`}</Badge>
+              <Badge variant="outline">{stock <= 0 ? "已售罄" : stock >= 999999 ? "库存充足" : `库存 ${stock}`}</Badge>
               {p.sales > 0 && <Badge variant="outline">已售 {p.sales}</Badge>}
             </div>
             <CardTitle className="text-xl leading-snug">{p.name}</CardTitle>
             {p.summary && <p className="text-muted-foreground text-sm">{p.summary}</p>}
             <div className="flex items-baseline gap-2">
               <span className={cn("text-3xl font-bold", priceCls)}>{yuan(unit)}</span>
-              {p.original_price > p.price && <span className="text-muted-foreground line-through">{yuan(p.original_price)}</span>}
+              {!hasOptions && p.original_price > p.price && <span className="text-muted-foreground line-through">{yuan(p.original_price)}</span>}
             </div>
-            {p.wholesale.length > 0 && (
+            {p.wholesale.length > 0 && !option && (
               <div className="flex flex-wrap gap-2">
                 {p.wholesale.map((w) => (
                   <Badge key={w.qty} variant={qty >= w.qty ? "default" : "outline"}>
@@ -149,6 +165,40 @@ export default function ProductPage() {
               <Alert>
                 <AlertDescription className="prose-content" dangerouslySetInnerHTML={{ __html: p.buy_prompt }} />
               </Alert>
+            )}
+            {hasOptions && (
+              <Field label="规格">
+                <div className="grid grid-cols-2 gap-2">
+                  {p.options.map((o) => {
+                    const out = o.stock <= 0;
+                    return (
+                      <button key={o.id} type="button" disabled={out} onClick={() => setOptionId(o.id)}
+                        className={cn("flex flex-col items-start rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                          optionId === o.id ? "border-primary bg-primary/5 ring-primary ring-1" : "hover:bg-accent", out && "cursor-not-allowed opacity-50")}>
+                        <span className="font-medium">{o.name}</span>
+                        <span className="text-muted-foreground text-xs">{yuan(o.price)} · {out ? "已售罄" : o.stock >= 999999 ? "有货" : `库存 ${o.stock}`}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            )}
+            {p.addons?.length > 0 && (
+              <Field label="附加项（可多选）">
+                <div className="grid gap-2">
+                  {p.addons.map((a) => {
+                    const out = a.stock <= 0;
+                    const on = addonIds.includes(a.id);
+                    return (
+                      <label key={a.id} className={cn("flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm", on && "border-primary bg-primary/5", out && "cursor-not-allowed opacity-50")}>
+                        <Checkbox disabled={out} checked={on} onCheckedChange={(v) => setAddonIds((ids) => (v ? [...ids, a.id] : ids.filter((x) => x !== a.id)))} />
+                        <span className="flex-1">{a.name}</span>
+                        <span className="text-muted-foreground">{out ? "已售罄" : `+${yuan(a.price)}`}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </Field>
             )}
             <Field label="购买数量">
               <div className="flex items-center gap-2">

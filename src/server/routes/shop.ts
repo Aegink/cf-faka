@@ -2,18 +2,17 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../platform";
 import { DRIVERS } from "../payments";
 import { orderToken, timingSafeEqual } from "../services/auth";
-import { markPaid, productStock, stockMap } from "../services/order";
+import { markPaid } from "../services/order";
+import { describeProduct, loadOptions, resolveSelection, stockIndex } from "../services/catalog";
 import { getSettings, PUBLIC_KEYS } from "../services/settings";
 import { turnstileEnabled, verifyTurnstile } from "../services/turnstile";
-import { genOrderNo, isEmail, now, parseWholesale, toInt, unitPriceFor } from "../services/util";
+import { CALLBACK_SIGN_PATH, dnSign } from "../upstream/dujiaonext";
+import { fulfillParts } from "../services/fulfill";
+import { timingSafeEqual as safeEq } from "../services/auth";
+import { genOrderNo, isEmail, now, parseWholesale, toInt } from "../services/util";
 
-export function clientIp(c: Context) {
-  return (
-    c.req.header("cf-connecting-ip") ||
-    c.req.header("x-real-ip") ||
-    c.req.header("x-forwarded-for")?.split(",")[0].trim() ||
-    ""
-  );
+export function clientIp(c: Context<any>) {
+  return (c.get("platform") as AppEnv["Variables"]["platform"]).clientIp(c);
 }
 
 export function requestOrigin(c: Context) {
@@ -42,21 +41,29 @@ shop.get("/site", async (c) => {
 
 shop.get("/catalog", async (c) => {
   const db = c.get("platform").db;
-  const [categories, products, stocks] = await Promise.all([
+  const [categories, products, stockOf, options] = await Promise.all([
     db.all(`SELECT id, name, icon FROM categories WHERE enabled=1 ORDER BY sort DESC, id`),
     db.all<any>(
       `SELECT id, category_id, name, summary, cover, price, original_price, delivery_type, manual_stock, sales, wholesale
        FROM products WHERE enabled=1 ORDER BY sort DESC, id`,
     ),
-    stockMap(db),
+    stockIndex(db),
+    loadOptions(db),
   ]);
   return c.json({
     categories,
-    products: products.map(({ manual_stock, wholesale, ...p }) => ({
-      ...p,
-      has_wholesale: !!wholesale,
-      stock: p.delivery_type === "manual" ? manual_stock : (stocks.get(p.id) ?? 0),
-    })),
+    products: products.map(({ manual_stock, wholesale, ...p }) => {
+      const d = describeProduct({ ...p, manual_stock }, options.get(p.id) || [], stockOf);
+      return {
+        ...p,
+        delivery_type: p.delivery_type === "manual" ? "manual" : "auto",
+        has_wholesale: !!wholesale,
+        has_options: d.singles.length + d.addons.length > 0,
+        price: d.price_from,
+        price_to: d.price_to,
+        stock: d.stock,
+      };
+    }),
   });
 });
 
@@ -64,9 +71,18 @@ shop.get("/products/:id", async (c) => {
   const db = c.get("platform").db;
   const p = await db.first<any>(`SELECT * FROM products WHERE id=? AND enabled=1`, [toInt(c.req.param("id"))]);
   if (!p) return c.json({ error: "商品不存在或已下架" }, 404);
-  const stock = await productStock(db, p);
-  const { manual_stock, enabled, created_at, updated_at, ...rest } = p;
-  return c.json({ ...rest, stock, wholesale: parseWholesale(p.wholesale) });
+  const [stockOf, options] = await Promise.all([stockIndex(db), loadOptions(db, [p.id])]);
+  const d = describeProduct(p, options.get(p.id) || [], stockOf);
+  const { manual_stock, enabled, created_at, updated_at, upstream_id, upstream_ref, upstream_cost, upstream_stock, upstream_meta, ...rest } = p;
+  return c.json({
+    ...rest,
+    // 对买家隐藏货源细节：上游发货显示为自动发货
+    delivery_type: p.delivery_type === "manual" ? "manual" : "auto",
+    stock: d.stock,
+    wholesale: parseWholesale(p.wholesale),
+    options: d.singles.map((o) => ({ ...o, delivery_type: o.delivery_type === "manual" ? "manual" : "auto" })),
+    addons: d.addons.map((o) => ({ ...o, delivery_type: o.delivery_type === "manual" ? "manual" : "auto" })),
+  });
 });
 
 shop.post("/coupons/check", async (c) => {
@@ -115,10 +131,10 @@ shop.post("/orders", async (c) => {
   if (p.input_label && !buyerInput) return c.json({ error: `请填写${p.input_label}` }, 400);
   if (quantity < Math.max(1, p.min_qty)) return c.json({ error: `最少购买 ${Math.max(1, p.min_qty)} 件` }, 400);
   if (p.max_qty > 0 && quantity > p.max_qty) return c.json({ error: `最多购买 ${p.max_qty} 件` }, 400);
-  const stock = await productStock(db, p);
-  if (quantity > stock) return c.json({ error: "库存不足" }, 400);
+  const sel = await resolveSelection(db, p, body.option_id, body.addon_ids, quantity);
+  if ("error" in sel) return c.json({ error: sel.error }, 400);
 
-  const unit = unitPriceFor(p.price, p.wholesale, quantity);
+  const unit = sel.unit;
   const subtotal = unit * quantity;
   let discount = 0;
   let couponId: number | null = null;
@@ -147,12 +163,12 @@ shop.post("/orders", async (c) => {
   const expireMin = Math.max(1, toInt(s.order_expire_minutes, 15));
   await db.run(
     `INSERT INTO orders (order_no, product_id, product_name, quantity, unit_price, discount, total, coupon_id, coupon_code,
-      contact, query_password, buyer_input, channel_id, channel_name, status, ip, created_at, expires_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?)`,
+      contact, query_password, buyer_input, channel_id, channel_name, status, ip, created_at, expires_at, options)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?)`,
     [
-      orderNo, p.id, p.name, quantity, unit, discount, total, couponId, couponCode,
+      orderNo, p.id, sel.label, quantity, unit, discount, total, couponId, couponCode,
       contact, queryPassword, buyerInput, channel?.id ?? null, channel?.name ?? "",
-      clientIp(c), now(), now() + expireMin * 60_000,
+      clientIp(c), now(), now() + expireMin * 60_000, sel.snapshot,
     ],
   );
   if (total === 0) await markPaid(platform, orderNo, "FREE", requestOrigin(c));
@@ -178,6 +194,7 @@ async function publicOrder(c: Context<AppEnv>, order: any, withSecret: boolean) 
     expires_at: order.expires_at,
     delivery: withSecret ? order.delivery : "",
     buyer_input: withSecret ? order.buyer_input : "",
+    options: order.options ? JSON.parse(order.options) : null,
     token: withSecret ? await orderToken(order.order_no, s.jwt_secret) : undefined,
   };
 }
@@ -247,6 +264,34 @@ shop.post("/orders/query", async (c) => {
     result.push(await publicOrder(c, o, authorized));
   }
   return c.json({ orders: result });
+});
+
+/**
+ * Dujiao-Next 上游的发货回调。验证签名后不直接信任回调内容，而是立即向上游查询订单再发货。
+ */
+shop.post("/upstream/callback/:sourceId", async (c) => {
+  const platform = c.get("platform");
+  const db = platform.db;
+  const src = await db.first<any>(`SELECT * FROM upstream_sources WHERE id=? AND type='dujiaonext'`, [toInt(c.req.param("sourceId"))]);
+  if (!src) return c.json({ ok: false }, 404);
+  const cred = JSON.parse(src.credentials || "{}");
+  const raw = await c.req.text();
+  const ts = c.req.header("dujiao-next-timestamp") || "";
+  const sig = c.req.header("dujiao-next-signature") || "";
+  if (c.req.header("dujiao-next-api-key") !== cred.api_key || Math.abs(Date.now() / 1000 - Number(ts)) > 300 || !safeEq(sig, dnSign(cred.api_secret, "POST", CALLBACK_SIGN_PATH, ts, raw))) {
+    return c.json({ ok: false, error: "invalid signature" }, 401);
+  }
+  const body = JSON.parse(raw || "{}");
+  const part = await db.first<any>(
+    `SELECT p.* FROM order_parts p JOIN upstream_bindings b ON b.id = p.binding_id WHERE b.source_id=? AND p.remote=?`,
+    [src.id, String(body.order_id ?? "")],
+  );
+  if (part && part.status === "pending") {
+    await db.run(`UPDATE order_parts SET next_at=0 WHERE id=?`, [part.id]);
+    const order = await db.first<any>(`SELECT * FROM orders WHERE id=?`, [part.order_id]);
+    if (order?.status === "paid") platform.waitUntil(fulfillParts(platform, order, null, requestOrigin(c)));
+  }
+  return c.json({ ok: true });
 });
 
 /** 支付回调（异步通知） */

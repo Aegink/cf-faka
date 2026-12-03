@@ -9,10 +9,14 @@ import { createApp } from "./app";
 import { ensureSchema, normalizeParam } from "./db";
 import type { DB, Platform } from "./platform";
 import { expireOrders } from "./services/order";
+import { processUpstreamQueue } from "./services/fulfill";
+import { syncDueSources } from "./services/upstream";
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || "./data");
 const STATIC_DIR = path.resolve(process.env.STATIC_DIR || "./dist/client");
 const PORT = Number(process.env.PORT || 3000);
+/** 部署在 Nginx / Caddy 等反向代理之后时设为 1，才信任 X-Forwarded-For / X-Real-IP */
+const TRUST_PROXY = ["1", "true", "yes"].includes(String(process.env.TRUST_PROXY || "").toLowerCase());
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -73,6 +77,14 @@ const platform: Platform = {
     await t.sendMail({ from: smtp.from, to: msg.to, subject: msg.subject, html: msg.html });
   },
   waitUntil: (p) => void p.catch((e) => console.error(e)),
+  clientIp: (c) => {
+    if (TRUST_PROXY) {
+      const fwd = c.req.header("x-forwarded-for")?.split(",")[0].trim() || c.req.header("x-real-ip");
+      if (fwd) return fwd;
+    }
+    const addr: string = c.env?.incoming?.socket?.remoteAddress || "";
+    return addr.replace(/^::ffff:/, "");
+  },
 };
 
 const schemaKey = {};
@@ -85,7 +97,11 @@ app.use("/*", serveStatic({ root: path.relative(process.cwd(), STATIC_DIR) || ".
 app.get("*", (c) => c.html(indexHtml()));
 
 await ensureSchema(db, schemaKey);
-setInterval(() => expireOrders(db).catch((e) => console.error(e)), 60_000);
+setInterval(() => {
+  expireOrders(db).catch((e) => console.error(e));
+  processUpstreamQueue(platform).catch((e) => console.error(e));
+  syncDueSources(platform).catch((e) => console.error(e));
+}, 60_000);
 
 serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`发卡系统已启动：http://localhost:${info.port}`);

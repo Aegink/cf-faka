@@ -103,4 +103,140 @@ export const MIGRATIONS: string[][] = [
       created_at INTEGER NOT NULL
     )`,
   ],
+  // v2：供货（下游客户通过 API 用预存余额采购）
+  [
+    `CREATE TABLE IF NOT EXISTS supply_clients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      contact TEXT NOT NULL DEFAULT '',
+      remark TEXT NOT NULL DEFAULT '',
+      balance INTEGER NOT NULL DEFAULT 0,
+      discount INTEGER NOT NULL DEFAULT 100,
+      all_products INTEGER NOT NULL DEFAULT 0,
+      ip_whitelist TEXT NOT NULL DEFAULT '',
+      api_key_hash TEXT NOT NULL UNIQUE,
+      api_key_hint TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_used_at INTEGER,
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS supply_products (
+      client_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      price INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (client_id, product_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS supply_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      balance_after INTEGER NOT NULL,
+      order_no TEXT NOT NULL DEFAULT '',
+      remark TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_supply_ledger_client ON supply_ledger(client_id, id)`,
+    `ALTER TABLE orders ADD COLUMN supply_client_id INTEGER`,
+    `ALTER TABLE orders ADD COLUMN supply_ref TEXT`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_supply_ref ON orders(supply_client_id, supply_ref) WHERE supply_ref IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_orders_supply_client ON orders(supply_client_id, id)`,
+  ],
+  // v3：推送管理（Telegram / Bark / 邮件）
+  [
+    `CREATE TABLE IF NOT EXISTS notify_channels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      config TEXT NOT NULL DEFAULT '{}',
+      events TEXT NOT NULL DEFAULT '[]',
+      product_ids TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS notify_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id INTEGER NOT NULL,
+      event TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      ok INTEGER NOT NULL DEFAULT 0,
+      error TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_notify_logs_id ON notify_logs(id)`,
+  ],
+  // v4：商品规格（单选/多选）+ 货源管理（上游对接，一个目标可绑定多个货源并按优先级切换）
+  [
+    `CREATE TABLE IF NOT EXISTS upstream_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      credentials TEXT NOT NULL DEFAULT '{}',
+      markup_type TEXT NOT NULL DEFAULT 'percent',
+      markup_value INTEGER NOT NULL DEFAULT 20,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      balance TEXT NOT NULL DEFAULT '',
+      last_sync_at INTEGER,
+      last_error TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`,
+    // 规格：single = 单选规格（price 为该规格的完整单价），multi = 多选附加项（price 为加价）
+    `CREATE TABLE IF NOT EXISTS product_options (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'single',
+      name TEXT NOT NULL,
+      price INTEGER NOT NULL DEFAULT 0,
+      delivery_type TEXT NOT NULL DEFAULT 'auto',
+      manual_stock INTEGER NOT NULL DEFAULT 0,
+      sort INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_product_options_product ON product_options(product_id)`,
+    // 货源绑定：option_id = 0 表示绑定商品本身
+    `CREATE TABLE IF NOT EXISTS upstream_bindings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      option_id INTEGER NOT NULL DEFAULT 0,
+      source_id INTEGER NOT NULL,
+      ref TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      meta TEXT NOT NULL DEFAULT '{}',
+      cost INTEGER NOT NULL DEFAULT 0,
+      stock INTEGER NOT NULL DEFAULT 0,
+      priority INTEGER NOT NULL DEFAULT 0,
+      auto_price INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      available INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_upstream_bindings_target ON upstream_bindings(product_id, option_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_upstream_bindings_source ON upstream_bindings(source_id)`,
+    `ALTER TABLE cards ADD COLUMN option_id INTEGER NOT NULL DEFAULT 0`,
+    `CREATE INDEX IF NOT EXISTS idx_cards_option ON cards(product_id, option_id, status)`,
+    `ALTER TABLE orders ADD COLUMN options TEXT NOT NULL DEFAULT ''`,
+    // 订单的履约部分：主商品/规格 + 每个附加项，各自独立发货
+    `CREATE TABLE IF NOT EXISTS order_parts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      option_id INTEGER NOT NULL DEFAULT 0,
+      delivery_type TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      content TEXT NOT NULL DEFAULT '',
+      binding_id INTEGER,
+      remote TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT '',
+      tried TEXT NOT NULL DEFAULT '',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_at INTEGER NOT NULL DEFAULT 0,
+      cost INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_order_parts_order ON order_parts(order_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_order_parts_pending ON order_parts(status, delivery_type, next_at)`,
+  ],
 ];

@@ -69,7 +69,7 @@ function json<T = any>(v: unknown, def: T): T {
 }
 
 /** 从多语言对象中取一个值 */
-function pick(v: unknown): string {
+export function pick(v: unknown): string {
   const o = json<Record<string, string> | string>(v, "");
   if (typeof o === "string") return o;
   for (const l of LOCALES) if (o?.[l]) return String(o[l]);
@@ -121,7 +121,7 @@ async function page(r: Reader, table: string, cursor: number, limit: number, whe
 }
 
 /** SKU 规格名：可能是 {规格名: 值} 或多语言对象 */
-function specLabel(sku: Record<string, any>) {
+export function specLabel(sku: Record<string, any>) {
   const o = json<Record<string, any>>(sku.spec_values_json, {});
   const keys = Object.keys(o);
   if (keys.length && keys.every((k) => LOCALES.includes(k))) return pick(o);

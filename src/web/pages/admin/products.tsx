@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { KeyRound, Package, Pencil, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Layers, Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -19,6 +19,7 @@ interface Product {
   id?: number; category_id: number; category_name?: string; name: string; summary: string; description: string; cover: string;
   price: number; original_price: number; delivery_type: string; manual_stock: number; min_qty: number; max_qty: number;
   buy_prompt: string; wholesale: string; input_label: string; sort: number; enabled: number | boolean; stock?: number; sales?: number;
+  price_from?: number; price_to?: number; option_count?: number; addon_count?: number; binding_count?: number;
 }
 
 type Form = Omit<Product, "price" | "original_price"> & { price: string; original_price: string };
@@ -79,13 +80,20 @@ export default function ProductsPage() {
                   </div>
                 </TableCell>
                 <TableCell>{p.category_name || "-"}</TableCell>
-                <TableCell>{yuan(p.price)}</TableCell>
-                <TableCell><Badge variant="outline">{p.delivery_type === "manual" ? "人工" : "自动"}</Badge></TableCell>
+                <TableCell className="whitespace-nowrap">{p.option_count ? `${yuan(p.price_from ?? 0)}${(p.price_to ?? 0) > (p.price_from ?? 0) ? ` ~ ${yuan(p.price_to ?? 0)}` : ""}` : yuan(p.price)}</TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap gap-1">
+                    {p.option_count ? <Badge variant="secondary">{p.option_count} 个规格</Badge> : <Badge variant="outline">{p.delivery_type === "manual" ? "人工" : p.delivery_type === "upstream" ? "上游" : "自动"}</Badge>}
+                    {!!p.addon_count && <Badge variant="secondary">{p.addon_count} 个附加项</Badge>}
+                    {!!p.binding_count && <Badge variant="outline">{p.binding_count} 个货源</Badge>}
+                  </div>
+                </TableCell>
                 <TableCell>{(p.stock ?? 0) >= 999999 ? "∞" : p.stock}</TableCell>
                 <TableCell>{p.sales}</TableCell>
                 <TableCell>{p.enabled ? <Badge>上架</Badge> : <Badge variant="outline">下架</Badge>}</TableCell>
                 <TableCell className="text-right whitespace-nowrap">
-                  {p.delivery_type === "auto" && (
+                  <Button size="icon" variant="ghost" asChild title="规格与货源"><Link to={`/admin/products/${p.id}/setup`}><Layers /></Link></Button>
+                  {p.delivery_type === "auto" && !p.option_count && (
                     <Button size="icon" variant="ghost" asChild title="卡密"><Link to={`/admin/cards?product_id=${p.id}`}><KeyRound /></Link></Button>
                   )}
                   <Button size="icon" variant="ghost" onClick={() => setEdit({ ...p, price: toYuanInput(p.price), original_price: p.original_price ? toYuanInput(p.original_price) : "" })}><Pencil /></Button>
@@ -110,9 +118,9 @@ export default function ProductsPage() {
                 <SimpleSelect value={String(edit.category_id)} onChange={(v) => set("category_id", Number(v))} options={(cats || []).map((c) => ({ value: String(c.id), label: c.name }))} />
               </Field>
               <Field label="发货方式">
-                <SimpleSelect value={edit.delivery_type} onChange={(v) => set("delivery_type", v)} options={[{ value: "auto", label: "自动发货（卡密）" }, { value: "manual", label: "人工发货" }]} />
+                <SimpleSelect value={edit.delivery_type} onChange={(v) => set("delivery_type", v)} options={[{ value: "auto", label: "自动发货（卡密）" }, { value: "manual", label: "人工发货" }, { value: "upstream", label: "上游货源（自动采购）" }]} />
               </Field>
-              <Field label="售价（元）"><Input inputMode="decimal" value={edit.price} onChange={(e) => set("price", e.target.value)} /></Field>
+              <Field label="售价（元）" hint="设置了规格时以规格价格为准；绑定货源并开启「跟随进价」时会自动调整"><Input inputMode="decimal" value={edit.price} onChange={(e) => set("price", e.target.value)} /></Field>
               <Field label="原价（元，可选）"><Input inputMode="decimal" value={edit.original_price} onChange={(e) => set("original_price", e.target.value)} /></Field>
               {edit.delivery_type === "manual" && (
                 <Field label="库存"><Input type="number" value={edit.manual_stock} onChange={(e) => set("manual_stock", Number(e.target.value))} /></Field>

@@ -3,6 +3,7 @@ import { ensureSchema } from "./db";
 import type { AppEnv, Platform } from "./platform";
 import { admin } from "./routes/admin";
 import { shop } from "./routes/shop";
+import { supplyApi } from "./routes/supply-api";
 
 export function createApp(getPlatform: (c: any) => Platform, schemaKey: (c: any) => object) {
   const app = new Hono<AppEnv>();
@@ -20,6 +21,7 @@ export function createApp(getPlatform: (c: any) => Platform, schemaKey: (c: any)
   });
 
   app.route("/api/admin", admin);
+  app.route("/api/supply/v1", supplyApi);
   app.route("/api", shop);
   app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 

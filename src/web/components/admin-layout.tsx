@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import {
-  ArrowLeftRight, CreditCard, Paintbrush, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu, Package, Receipt, Settings, ShoppingBag, Ticket, X,
+  ArrowLeftRight, BellRing, Boxes, CreditCard, Handshake, Paintbrush, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu, Package, Receipt, Settings, ShoppingBag, Ticket, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, getAdminToken, setAdminToken } from "@/lib/api";
@@ -13,8 +13,11 @@ const NAV = [
   { to: "/admin/categories", label: "商品分类", icon: FolderTree },
   { to: "/admin/products", label: "商品管理", icon: Package },
   { to: "/admin/cards", label: "卡密管理", icon: KeyRound },
+  { to: "/admin/upstream", label: "货源管理", icon: Boxes },
   { to: "/admin/coupons", label: "优惠券", icon: Ticket },
   { to: "/admin/channels", label: "支付通道", icon: CreditCard },
+  { to: "/admin/supply", label: "供货管理", icon: Handshake },
+  { to: "/admin/notify", label: "推送管理", icon: BellRing },
   { to: "/admin/design", label: "商城装修", icon: Paintbrush },
   { to: "/admin/migrate", label: "数据迁移", icon: ArrowLeftRight },
   { to: "/admin/settings", label: "系统设置", icon: Settings },

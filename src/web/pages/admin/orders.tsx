@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Eye, Search } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,9 +26,12 @@ export default function OrdersPage() {
     [status, query, page],
   );
 
+  const [parts, setParts] = useState<any[]>([]);
   const open = (o: any) => {
     setView(o);
     setDeliverText(o.delivery || "");
+    setParts([]);
+    api<any[]>(`/api/admin/orders/${o.id}/parts`).then(setParts).catch(() => {});
   };
 
   return (
@@ -93,6 +97,26 @@ export default function OrdersPage() {
                 <span className="text-muted-foreground">支付时间</span><span>{fmtTime(view.paid_at)}</span>
                 {view.remark && view.remark !== "stock_deducted" && (<><span className="text-muted-foreground">备注</span><span className="text-amber-600">{view.remark}</span></>)}
               </div>
+              {parts.length > 0 && (
+                <div className="rounded-md border">
+                  <div className="bg-muted/50 border-b px-3 py-2 text-sm font-medium">履约明细</div>
+                  {parts.map((p) => (
+                    <div key={p.id} className="flex items-start justify-between gap-3 border-b px-3 py-2 text-sm last:border-0">
+                      <div className="min-w-0">
+                        <div className="font-medium">{p.label} × {p.quantity}</div>
+                        <div className="text-muted-foreground text-xs">
+                          {p.delivery_type === "upstream" ? `上游${p.source_name ? `：${p.source_name}` : ""}${p.remote ? ` · 上游单号 ${p.remote}` : ""}` : p.delivery_type === "auto" ? "卡密" : "人工"}
+                          {p.cost > 0 && ` · 采购成本 ${yuan(p.cost)}`}
+                        </div>
+                        {p.error && p.status !== "delivered" && <div className="text-xs text-amber-600 break-all">{p.error}</div>}
+                      </div>
+                      <Badge variant={p.status === "delivered" ? "default" : p.status === "failed" ? "destructive" : "outline"}>
+                        {p.status === "delivered" ? "已发货" : p.status === "failed" ? "失败" : "处理中"}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
               <Field label={<span className="flex w-full items-center justify-between">发货内容 {view.delivery && <CopyButton text={view.delivery} />}</span>}>
                 <Textarea rows={6} className="font-mono text-xs" value={deliverText} onChange={(e) => setDeliverText(e.target.value)} placeholder="人工发货时在此填写发货内容" />
               </Field>
@@ -112,7 +136,15 @@ export default function OrdersPage() {
                 <Button variant="outline">标记已支付</Button>
               </Confirm>
             )}
-            {view?.status === "paid" && (
+            {view?.status === "paid" && parts.some((p) => p.status !== "delivered" && p.delivery_type !== "manual") && (
+              <Button variant="outline" onClick={async () => {
+                try {
+                  const r = await api<{ ok: boolean; message: string }>(`/api/admin/orders/${view.id}/retry`, { method: "POST" });
+                  (r.ok ? toast.success : toast.info)(r.message); setView(null); reload();
+                } catch (e: any) { toast.error(e.message); }
+              }}>重新采购 / 发货</Button>
+            )}
+            {view?.status === "paid" && !parts.length && (
               <Button variant="outline" onClick={async () => {
                 const r = await api<{ ok: boolean; message: string }>(`/api/admin/orders/${view.id}/mark-paid`, { method: "POST" });
                 (r.ok ? toast.success : toast.error)(r.message); setView(null); reload();
