@@ -1,0 +1,12 @@
+services:
+  faka:
+    image: cf-faka:latest
+    build: .
+    container_name: cf-faka
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
