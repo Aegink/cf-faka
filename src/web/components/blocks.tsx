@@ -275,7 +275,7 @@ function ProductItem({ p, theme, layout }: { p: CatalogProduct; theme: Theme; la
     </div>
   );
   const price = (
-    <div className="flex items-baseline gap-1.5">
+    <div className="flex items-baseline gap-1.5 whitespace-nowrap">
       <span className={cn("text-lg font-semibold", priceCls)}>{yuan(p.price)}</span>
       {p.original_price > p.price && <span className="text-muted-foreground text-xs line-through">{yuan(p.original_price)}</span>}
     </div>
@@ -289,7 +289,7 @@ function ProductItem({ p, theme, layout }: { p: CatalogProduct; theme: Theme; la
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <h3 className="truncate font-medium">{p.name}</h3>
             {p.summary && <p className="text-muted-foreground truncate text-xs">{p.summary}</p>}
-            <div className="flex items-end justify-between">{price}<span className="text-muted-foreground text-xs">{meta}</span></div>
+            <div className="flex flex-wrap items-end justify-between gap-x-2">{price}<span className="text-muted-foreground text-xs whitespace-nowrap">{meta}</span></div>
           </div>
         </Card>
       </Link>
@@ -300,7 +300,7 @@ function ProductItem({ p, theme, layout }: { p: CatalogProduct; theme: Theme; la
       <Link to={`/product/${p.id}`} className={cn("group flex flex-col gap-2", soldOut && "opacity-60")}>
         {cover("rounded-lg", { aspectRatio: layout.imageRatio })}
         <h3 className="line-clamp-2 text-sm leading-snug font-medium">{p.name}</h3>
-        <div className="flex items-end justify-between">{price}<span className="text-muted-foreground text-xs">{meta}</span></div>
+        <div className="flex flex-wrap items-end justify-between gap-x-2">{price}<span className="text-muted-foreground text-xs whitespace-nowrap">{meta}</span></div>
       </Link>
     );
 
@@ -311,7 +311,7 @@ function ProductItem({ p, theme, layout }: { p: CatalogProduct; theme: Theme; la
         <CardContent className="flex flex-1 flex-col gap-2 p-4">
           <h3 className="line-clamp-2 leading-snug font-medium">{p.name}</h3>
           {p.summary && <p className="text-muted-foreground line-clamp-1 text-xs">{p.summary}</p>}
-          <div className="mt-auto flex items-end justify-between pt-1">{price}<span className="text-muted-foreground text-xs">{meta}</span></div>
+          <div className="mt-auto flex flex-wrap items-end justify-between gap-x-2 pt-1">{price}<span className="text-muted-foreground text-xs whitespace-nowrap">{meta}</span></div>
         </CardContent>
       </Card>
     </Link>

@@ -1,4 +1,4 @@
-import { CircleDollarSign, KeyRound, Package, Receipt, Truck, Wallet } from "lucide-react";
+import { CircleDollarSign, Package, Receipt, TrendingUp, Truck, Wallet } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/common";
@@ -37,7 +37,7 @@ export default function DashboardPage() {
         ))}
       </div>
       <Card className="mt-6">
-        <CardHeader><CardTitle className="flex items-center gap-2"><KeyRound className="size-4" />近 14 日销售额</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-2"><TrendingUp className="size-4" />近 14 日销售额</CardTitle></CardHeader>
         <CardContent>
           <div className="flex h-48 items-end gap-1.5">
             {data.series.map((s) => (

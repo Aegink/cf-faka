@@ -6,6 +6,29 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/haradakashiwa/cf-faka)
 
+## 截图
+
+![商城首页](docs/screenshots/home.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/product.png" alt="商品详情"><p align="center">商品详情：批发价、优惠码、多种支付方式</p></td>
+    <td width="50%"><img src="docs/screenshots/order.png" alt="订单与卡密"><p align="center">订单页：自动发货，一键复制 / 下载卡密</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/admin-dashboard.png" alt="仪表盘"><p align="center">仪表盘：销售额、订单与近 14 日趋势</p></td>
+    <td width="50%"><img src="docs/screenshots/admin-orders.png" alt="订单管理"><p align="center">订单管理：筛选、补单、人工发货</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/admin-design.png" alt="商城装修"><p align="center">商城装修：拖拽组件、实时预览</p></td>
+    <td width="50%"><img src="docs/screenshots/admin-migrate.png" alt="数据迁移"><p align="center">数据迁移：独角数卡 / 异次元发卡 / Dujiao-Next</p></td>
+  </tr>
+</table>
+
+<p align="center"><img src="docs/screenshots/mobile.png" alt="手机端" width="300"><br>手机端</p>
+
+> 截图中的商店、商品和订单均为演示数据。
+
 ## 功能
 
 - **前台**：分类筛选、搜索、商品详情、批发价（买得越多越便宜）、优惠码、买家自定义输入（如“充值账号”）、查询密码、订单查询、本机订单记录
