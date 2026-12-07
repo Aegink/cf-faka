@@ -1,5 +1,5 @@
-import { md5 } from "../payments/crypto";
-import { absUrl, HttpError, isTransient, yuanToCents, type PurchaseResult, type UpstreamAdapter, type UpstreamItem } from "./types";
+import { md5 } from "../../payments/crypto";
+import { absUrl, HttpError, isTransient, yuanToCents, type PurchaseResult, type UpstreamAdapter, type UpstreamItem, type UpstreamPlugin } from "../types";
 
 /**
  * 异次元发卡 (acg-faka) 对接协议：POST 表单到 /shared/*
@@ -147,3 +147,18 @@ export function acgFakaAdapter(baseUrl: string, cred: Record<string, string>): U
     },
   };
 }
+
+export const acgFakaPlugin: UpstreamPlugin = {
+  id: "acgfaka",
+  name: "异次元发卡",
+  version: "1.0.0",
+  description: "对接异次元发卡（acg-faka）的 /shared 对接接口，支持「种类」商品",
+  help: "在上游注册账号，用户中心可以看到「商户 ID」和「商户密钥」。采购从你在上游的账户余额扣款，卡密同步返回。带 SKU 的商品暂不支持。",
+  homepage: "https://github.com/lizhipay/acg-faka",
+  baseUrlPlaceholder: "https://upstream.example.com",
+  fields: [
+    { key: "app_id", label: "商户 ID", required: true },
+    { key: "app_key", label: "商户密钥", type: "password", required: true },
+  ],
+  create: ({ baseUrl, config }) => acgFakaAdapter(baseUrl, config),
+};

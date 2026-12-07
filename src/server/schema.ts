@@ -239,4 +239,14 @@ export const MIGRATIONS: string[][] = [
     `CREATE INDEX IF NOT EXISTS idx_order_parts_order ON order_parts(order_id)`,
     `CREATE INDEX IF NOT EXISTS idx_order_parts_pending ON order_parts(status, delivery_type, next_at)`,
   ],
+  // v5：防爆破（订单查询 / 后台登录 / 优惠码的失败计数与锁定）
+  [
+    `CREATE TABLE IF NOT EXISTS rate_limits (
+      key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      window_start INTEGER NOT NULL,
+      locked_until INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start)`,
+  ],
 ];

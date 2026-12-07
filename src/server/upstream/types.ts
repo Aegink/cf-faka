@@ -68,3 +68,61 @@ export function isTransient(e: unknown) {
   if (e instanceof HttpError) return e.status >= 500 || e.status === 429 || e.status === 0;
   return true;
 }
+
+/* ------------------------------ 插件 ------------------------------ */
+
+export interface PluginField {
+  key: string;
+  label: string;
+  /** 默认 text */
+  type?: "text" | "password" | "textarea" | "select" | "number";
+  required?: boolean;
+  placeholder?: string;
+  help?: string;
+  default?: string;
+  options?: { value: string; label: string }[];
+}
+
+export interface PluginContext {
+  /** 上游站点地址（已去掉末尾的 /） */
+  baseUrl: string;
+  /** 按插件 fields 填写的配置 */
+  config: Record<string, string>;
+}
+
+export interface CallbackRequest {
+  header(name: string): string | undefined;
+  /** 原始请求体 */
+  body: string;
+}
+
+/**
+ * 货源插件：描述一种上游协议。
+ * 新增插件：在 plugins/ 下新建文件导出一个 UpstreamPlugin，并在 upstream/index.ts 的 PLUGINS 中登记。
+ */
+export interface UpstreamPlugin {
+  /** 唯一标识，保存在货源记录中，发布后不要修改 */
+  id: string;
+  name: string;
+  version: string;
+  /** 一句话介绍 */
+  description: string;
+  /** 配置说明：在上游哪里获取凭证、扣款方式等 */
+  help?: string;
+  author?: string;
+  homepage?: string;
+  baseUrlPlaceholder?: string;
+  fields: PluginField[];
+  features?: {
+    /** 上游会回调通知发货（需要站点地址为 https） */
+    callback?: boolean;
+    /** 上游异步发货（下单后需要轮询） */
+    asyncDelivery?: boolean;
+  };
+  create(ctx: PluginContext): UpstreamAdapter;
+  /**
+   * 处理上游回调：校验签名并返回对应的上游订单号（系统会再向上游查询订单后发货，不直接信任回调内容）。
+   * 签名无效返回 null。reply 为返回给上游的 JSON，默认 {"ok":true}。
+   */
+  callback?(ctx: PluginContext, req: CallbackRequest): Promise<{ remote: string; reply?: unknown } | null>;
+}

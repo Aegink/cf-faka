@@ -17,15 +17,17 @@ export default function QueryPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<OrderBrief[] | null>(null);
+  const [needPassword, setNeedPassword] = useState(0);
   const recent = recentOrders();
 
   const search = async () => {
     if (!keyword.trim()) return toast.error("请输入订单号或联系方式");
     setLoading(true);
     try {
-      const r = await api<{ orders: OrderBrief[] }>("/api/orders/query", { json: { keyword: keyword.trim(), password } });
+      const r = await api<{ orders: OrderBrief[]; need_password: number }>("/api/orders/query", { json: { keyword: keyword.trim(), password } });
       r.orders.forEach((o) => o.token && rememberOrder(o.order_no, o.token));
       setResult(r.orders);
+      setNeedPassword(r.need_password || 0);
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -57,7 +59,12 @@ export default function QueryPage() {
         <Card>
           <CardHeader><CardTitle>查询结果</CardTitle></CardHeader>
           <CardContent>
-            {result.length === 0 ? <Empty>未找到订单</Empty> : <OrderList orders={result} />}
+            {needPassword > 0 && (
+              <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                还有 {needPassword} 个订单设置了查询密码，请输入正确的查询密码后再查询。多次输入错误会被暂时锁定。
+              </p>
+            )}
+            {result.length === 0 ? (needPassword ? null : <Empty>未找到订单</Empty>) : <OrderList orders={result} />}
           </CardContent>
         </Card>
       )}

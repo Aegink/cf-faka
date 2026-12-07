@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Download, Loader2, Pencil, PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Download, ExternalLink, Loader2, Pencil, Plug, PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,14 @@ import { api, fmtTime, toCents, toYuanInput, yuan } from "@/lib/api";
 import { useAsync } from "@/lib/use-async";
 import { cn } from "@/lib/utils";
 
-export interface SourceType { value: string; name: string; help: string; fields: { key: string; label: string; required?: boolean; secret?: boolean }[] }
+export interface PluginField {
+  key: string; label: string; type?: "text" | "password" | "textarea" | "select" | "number"; required?: boolean;
+  placeholder?: string; help?: string; default?: string; options?: { value: string; label: string }[];
+}
+export interface Plugin {
+  id: string; name: string; version: string; description: string; help?: string; author?: string; homepage?: string;
+  baseUrlPlaceholder?: string; fields: PluginField[]; features?: { callback?: boolean; asyncDelivery?: boolean };
+}
 export interface Source {
   id: number; name: string; type: string; base_url: string; credentials: Record<string, string>; markup_type: string; markup_value: number;
   enabled: number; balance: string; last_sync_at: number | null; last_error: string; binding_count: number;
@@ -29,13 +37,15 @@ export interface UpstreamItem {
 const stockText = (n: number) => (n < 0 ? "不限" : n === 0 ? "缺货" : String(n));
 
 export default function UpstreamPage() {
-  const { data: types } = useAsync(() => api<SourceType[]>("/api/admin/upstream/meta"));
+  const { data: plugins } = useAsync(() => api<Plugin[]>("/api/admin/upstream/plugins"));
+  const [showPlugins, setShowPlugins] = useState(false);
   const { data: sources, reload } = useAsync(() => api<Source[]>("/api/admin/upstream/sources"));
   const [edit, setEdit] = useState<(Omit<Source, "id" | "balance" | "last_sync_at" | "last_error" | "binding_count"> & { id?: number; markupInput: string }) | null>(null);
   const [busy, setBusy] = useState<string>("");
   const [browse, setBrowse] = useState<Source | null>(null);
-  const typeDef = types?.find((t) => t.value === edit?.type);
-  const typeName = (t: string) => types?.find((x) => x.value === t)?.name || t;
+  const plugin = plugins?.find((p) => p.id === edit?.type);
+  const pluginName = (t: string) => plugins?.find((x) => x.id === t)?.name;
+  const defaults = (p?: Plugin) => Object.fromEntries((p?.fields || []).filter((f) => f.default).map((f) => [f.key, f.default!]));
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -64,9 +74,12 @@ export default function UpstreamPage() {
         title="货源管理"
         desc="对接上游站点（Dujiao-Next / 异次元发卡 / CF-Faka），买家下单后自动向上游采购并发货"
         actions={
-          <Button onClick={() => setEdit({ name: "", type: "dujiaonext", base_url: "", credentials: {}, markup_type: "percent", markup_value: 20, markupInput: "20", enabled: 1 })}>
-            <Plus />添加货源
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setShowPlugins(true)}><Plug />货源插件{plugins && <Badge variant="secondary">{plugins.length}</Badge>}</Button>
+            <Button onClick={() => setEdit({ name: "", type: "", base_url: "", credentials: {}, markup_type: "percent", markup_value: 20, markupInput: "20", enabled: 1 })}>
+              <Plus />添加货源
+            </Button>
+          </>
         }
       />
       <Alert className="mb-4">
@@ -79,7 +92,7 @@ export default function UpstreamPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>货源</TableHead><TableHead>类型</TableHead><TableHead>余额</TableHead><TableHead>加价规则</TableHead><TableHead>已绑定</TableHead>
+              <TableHead>货源</TableHead><TableHead>插件</TableHead><TableHead>余额</TableHead><TableHead>加价规则</TableHead><TableHead>已绑定</TableHead>
               <TableHead>最近同步</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -90,7 +103,7 @@ export default function UpstreamPage() {
                   <div className="font-medium">{s.name}</div>
                   <div className="text-muted-foreground max-w-56 truncate font-mono text-xs">{s.base_url}</div>
                 </TableCell>
-                <TableCell><Badge variant="secondary">{typeName(s.type)}</Badge></TableCell>
+                <TableCell>{pluginName(s.type) ? <Badge variant="secondary">{pluginName(s.type)}</Badge> : <Badge variant="destructive" title="插件未安装，该货源无法使用">{s.type}（未安装）</Badge>}</TableCell>
                 <TableCell className="tabular-nums">{s.balance || "-"}</TableCell>
                 <TableCell>{s.markup_type === "fixed" ? `进价 + ${yuan(s.markup_value)}` : `进价 × ${(100 + s.markup_value) / 100}`}</TableCell>
                 <TableCell>{s.binding_count}</TableCell>
@@ -132,29 +145,28 @@ export default function UpstreamPage() {
         <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{edit?.id ? "编辑货源" : "添加货源"}</DialogTitle>
-            {typeDef && <DialogDescription>{typeDef.help}</DialogDescription>}
+            <DialogDescription>先选择货源插件（上游站点使用的系统），再填写对接信息</DialogDescription>
           </DialogHeader>
           {edit && (
             <div className="grid gap-4">
-              <Field label="上游类型">
-                <div className="grid grid-cols-3 gap-2">
-                  {types?.map((t) => (
-                    <button key={t.value} type="button" onClick={() => setEdit({ ...edit, type: t.value, credentials: {} })}
-                      className={cn("rounded-md border px-2 py-2 text-sm", edit.type === t.value ? "border-primary bg-primary/5 ring-primary ring-1" : "hover:bg-accent")}>
-                      {t.name}
-                    </button>
+              <Field label="货源插件">
+                <SimpleSelect
+                  value={edit.type}
+                  placeholder="选择上游站点的系统"
+                  onChange={(v) => setEdit({ ...edit, type: v, credentials: defaults(plugins?.find((p) => p.id === v)), name: edit.name || "" })}
+                  options={(plugins || []).map((p) => ({ value: p.id, label: `${p.name}  ·  v${p.version}` }))}
+                />
+              </Field>
+              {plugin && <PluginInfo plugin={plugin} />}
+              {plugin && (
+                <>
+                  <Field label="名称"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder={plugin.name} /></Field>
+                  <Field label="上游地址" hint="上游站点首页地址">
+                    <Input value={edit.base_url} onChange={(e) => setEdit({ ...edit, base_url: e.target.value })} placeholder={plugin.baseUrlPlaceholder || "https://"} />
+                  </Field>
+                  {plugin.fields.map((f) => (
+                    <PluginFieldInput key={f.key} field={f} value={edit.credentials[f.key] ?? ""} onChange={(v) => setEdit({ ...edit, credentials: { ...edit.credentials, [f.key]: v } })} />
                   ))}
-                </div>
-              </Field>
-              <Field label="名称"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder={typeDef?.name} /></Field>
-              <Field label="上游地址" hint="上游站点首页地址，如 https://upstream.example.com">
-                <Input value={edit.base_url} onChange={(e) => setEdit({ ...edit, base_url: e.target.value })} placeholder="https://" />
-              </Field>
-              {typeDef?.fields.map((f) => (
-                <Field key={f.key} label={f.label}>
-                  <Input type={f.secret ? "password" : "text"} value={edit.credentials[f.key] || ""} onChange={(e) => setEdit({ ...edit, credentials: { ...edit.credentials, [f.key]: e.target.value } })} />
-                </Field>
-              ))}
               <Field label="加价规则" hint="导入商品、以及开启「跟随进价」的绑定，售价按此规则自动计算">
                 <div className="flex gap-2">
                   <SimpleSelect className="w-36" value={edit.markup_type} onChange={(v) => setEdit({ ...edit, markup_type: v })} options={[{ value: "percent", label: "按百分比" }, { value: "fixed", label: "固定加价" }]} />
@@ -163,13 +175,25 @@ export default function UpstreamPage() {
                 </div>
               </Field>
               <label className="flex items-center gap-3 text-sm"><Switch checked={!!edit.enabled} onCheckedChange={(v) => setEdit({ ...edit, enabled: v ? 1 : 0 })} />启用</label>
+                </>
+              )}
             </div>
           )}
-          <DialogFooter><Button onClick={save} disabled={busy === "save"}>{busy === "save" && <Loader2 className="animate-spin" />}保存</Button></DialogFooter>
+          <DialogFooter><Button onClick={save} disabled={busy === "save" || !plugin}>{busy === "save" && <Loader2 className="animate-spin" />}保存</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
       {browse && <BrowseDialog source={browse} onClose={(changed) => { setBrowse(null); if (changed) reload(); }} />}
+
+      <Dialog open={showPlugins} onOpenChange={setShowPlugins}>
+        <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>货源插件</DialogTitle>
+            <DialogDescription>每个插件对接一种上游系统。开发者可以在 src/server/upstream/plugins/ 下新增插件（见 README「开发货源插件」）。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">{plugins?.map((p) => <PluginInfo key={p.id} plugin={p} full />)}</div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -253,5 +277,43 @@ function BrowseDialog({ source, onClose }: { source: Source; onClose: (changed: 
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ------------------------------ 插件展示与字段 ------------------------------ */
+
+function PluginInfo({ plugin, full }: { plugin: Plugin; full?: boolean }) {
+  return (
+    <div className="bg-muted/40 space-y-2 rounded-lg border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Plug className="size-4" />
+        <span className="font-medium">{plugin.name}</span>
+        <Badge variant="outline">v{plugin.version}</Badge>
+        {full && <code className="text-muted-foreground text-xs">{plugin.id}</code>}
+        {plugin.features?.asyncDelivery && <Badge variant="secondary">异步发货</Badge>}
+        {plugin.features?.callback && <Badge variant="secondary">支持回调</Badge>}
+        {plugin.homepage && (
+          <a href={plugin.homepage} target="_blank" className="text-muted-foreground hover:text-foreground ml-auto inline-flex items-center gap-1 text-xs">项目主页<ExternalLink className="size-3" /></a>
+        )}
+      </div>
+      <p className="text-muted-foreground">{plugin.description}</p>
+      {plugin.help && <p className="text-xs leading-relaxed">{plugin.help}</p>}
+      {full && <p className="text-muted-foreground text-xs">需要填写：{plugin.fields.map((f) => f.label).join("、")}</p>}
+    </div>
+  );
+}
+
+function PluginFieldInput({ field: f, value, onChange }: { field: PluginField; value: string; onChange: (v: string) => void }) {
+  const label = f.required ? f.label : `${f.label}（可选）`;
+  return (
+    <Field label={label} hint={f.help}>
+      {f.type === "textarea" ? (
+        <Textarea rows={4} className="font-mono text-xs" value={value} placeholder={f.placeholder} onChange={(e) => onChange(e.target.value)} />
+      ) : f.type === "select" ? (
+        <SimpleSelect value={value} onChange={onChange} options={f.options || []} placeholder={f.placeholder} />
+      ) : (
+        <Input type={f.type === "password" ? "password" : f.type === "number" ? "number" : "text"} value={value} placeholder={f.placeholder} onChange={(e) => onChange(e.target.value)} />
+      )}
+    </Field>
   );
 }

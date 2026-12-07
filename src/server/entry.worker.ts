@@ -3,6 +3,7 @@ import { createApp } from "./app";
 import { ensureSchema, normalizeParam } from "./db";
 import type { DB, Platform } from "./platform";
 import { expireOrders } from "./services/order";
+import { cleanupRateLimits } from "./services/ratelimit";
 import { processUpstreamQueue } from "./services/fulfill";
 import { syncDueSources } from "./services/upstream";
 
@@ -76,6 +77,7 @@ export default {
     const platform = makePlatform(env, ctx);
     await ensureSchema(platform.db, env.DB);
     await expireOrders(platform.db);
+    await cleanupRateLimits(platform.db);
     await processUpstreamQueue(platform);
     await syncDueSources(platform);
   },

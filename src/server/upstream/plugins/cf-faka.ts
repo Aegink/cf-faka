@@ -1,4 +1,4 @@
-import { absUrl, HttpError, isTransient, type PurchaseResult, type UpstreamAdapter, type UpstreamItem } from "./types";
+import { absUrl, HttpError, isTransient, type PurchaseResult, type UpstreamAdapter, type UpstreamItem, type UpstreamPlugin } from "../types";
 
 /** 对接另一个 CF-Faka 站点的供货 API（/api/supply/v1） */
 export function cfFakaAdapter(baseUrl: string, cred: Record<string, string>): UpstreamAdapter {
@@ -75,3 +75,14 @@ export function cfFakaAdapter(baseUrl: string, cred: Record<string, string>): Up
     },
   };
 }
+
+export const cfFakaPlugin: UpstreamPlugin = {
+  id: "cffaka",
+  name: "CF-Faka",
+  version: "1.0.0",
+  description: "对接另一个 CF-Faka 站点的供货 API（/api/supply/v1），支持规格商品",
+  help: "上游 CF-Faka 站点在「供货管理」中为你创建客户后提供的 API Key。采购从你在上游的预存余额扣款。",
+  baseUrlPlaceholder: "https://upstream.example.com",
+  fields: [{ key: "api_key", label: "API Key", type: "password", required: true }],
+  create: ({ baseUrl, config }) => cfFakaAdapter(baseUrl, config),
+};

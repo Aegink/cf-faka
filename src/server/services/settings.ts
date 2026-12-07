@@ -24,6 +24,17 @@ export const DEFAULT_SETTINGS = {
   turnstile_secret_key: "",
   // 供货 API 总开关
   supply_api_enabled: "0",
+  // 防爆破（始终开启，可调整频率）
+  rl_query_rpm: "20",
+  rl_query_max_fails: "5",
+  rl_query_window: "15",
+  rl_query_lock: "15",
+  rl_login_max_fails: "5",
+  rl_login_window: "15",
+  rl_login_lock: "30",
+  rl_coupon_max_fails: "10",
+  rl_coupon_window: "15",
+  rl_coupon_lock: "15",
 };
 
 export type Settings = typeof DEFAULT_SETTINGS & { jwt_secret: string };

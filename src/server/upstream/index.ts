@@ -1,37 +1,41 @@
-import { acgFakaAdapter } from "./acgfaka";
-import { cfFakaAdapter } from "./cffaka";
-import { dujiaoNextAdapter } from "./dujiaonext";
-import type { UpstreamAdapter } from "./types";
+import { acgFakaPlugin } from "./plugins/acg-faka";
+import { cfFakaPlugin } from "./plugins/cf-faka";
+import { dujiaoNextPlugin } from "./plugins/dujiao-next";
+import type { PluginContext, UpstreamAdapter, UpstreamPlugin } from "./types";
 
-export const SOURCE_TYPES = {
-  dujiaonext: {
-    name: "Dujiao-Next",
-    help: "在上游用户中心「API」申请对接权限，审核通过后生成密钥。采购从你在上游的钱包余额扣款。",
-    fields: [
-      { key: "api_key", label: "API Key", required: true },
-      { key: "api_secret", label: "API Secret", required: true, secret: true },
-    ],
-  },
-  acgfaka: {
-    name: "异次元发卡",
-    help: "在上游注册账号，用户中心可以看到「商户 ID」和「商户密钥」。采购从你在上游的账户余额扣款。",
-    fields: [
-      { key: "app_id", label: "商户 ID", required: true },
-      { key: "app_key", label: "商户密钥", required: true, secret: true },
-    ],
-  },
-  cffaka: {
-    name: "CF-Faka",
-    help: "上游 CF-Faka 站点在「供货管理」中为你创建客户后提供的 API Key。",
-    fields: [{ key: "api_key", label: "API Key", required: true, secret: true }],
-  },
-} as const;
-export type SourceType = keyof typeof SOURCE_TYPES;
+/**
+ * 已安装的货源插件。新增插件：在 plugins/ 下新建文件，导出一个 UpstreamPlugin，然后加到这里。
+ */
+export const PLUGINS: UpstreamPlugin[] = [dujiaoNextPlugin, acgFakaPlugin, cfFakaPlugin];
+
+export function getPlugin(id: string) {
+  return PLUGINS.find((p) => p.id === id) || null;
+}
+
+/** 给后台展示用的插件信息（不含函数） */
+export function pluginList() {
+  return PLUGINS.map(({ create, callback, ...meta }) => ({ ...meta, features: { ...meta.features, callback: !!callback } }));
+}
+
+/** 按插件声明的字段校验并清理配置 */
+export function cleanConfig(plugin: UpstreamPlugin, input: Record<string, unknown> = {}) {
+  const out: Record<string, string> = {};
+  for (const f of plugin.fields) {
+    let v = String(input[f.key] ?? f.default ?? "").trim();
+    if (f.required && !v) throw new Error(`请填写${f.label}`);
+    if (f.type === "select" && v && f.options && !f.options.some((o) => o.value === v)) throw new Error(`${f.label}的值无效`);
+    if (f.type === "number" && v && !isFinite(Number(v))) throw new Error(`${f.label}必须是数字`);
+    out[f.key] = v.slice(0, 10_000);
+  }
+  return out;
+}
+
+export function pluginContext(source: { base_url: string; credentials: string }): PluginContext {
+  return { baseUrl: source.base_url.replace(/\/+$/, ""), config: JSON.parse(source.credentials || "{}") };
+}
 
 export function adapterFor(source: { type: string; base_url: string; credentials: string }): UpstreamAdapter {
-  const cred = JSON.parse(source.credentials || "{}");
-  if (source.type === "dujiaonext") return dujiaoNextAdapter(source.base_url, cred);
-  if (source.type === "acgfaka") return acgFakaAdapter(source.base_url, cred);
-  if (source.type === "cffaka") return cfFakaAdapter(source.base_url, cred);
-  throw new Error("未知的货源类型");
+  const plugin = getPlugin(source.type);
+  if (!plugin) throw new Error(`货源插件「${source.type}」未安装`);
+  return plugin.create(pluginContext(source));
 }

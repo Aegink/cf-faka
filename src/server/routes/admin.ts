@@ -8,12 +8,13 @@ import { deliverOrder, manualDeliver } from "../services/order";
 import { DEFAULT_SETTINGS, getSettings, randomString, saveSettings } from "../services/settings";
 import { now, toInt } from "../services/util";
 import { insertRecords, migrationStep, migrationTest, wipeForMigration, type MigrateRequest } from "../migrate";
-import { requestOrigin } from "./shop";
+import { clientIp, requestOrigin } from "./shop";
+import { hit, keyOf, lockedFor, lockMessage, reset, rules } from "../services/ratelimit";
 import { changeBalance, newApiKey, supplyPrice } from "../services/supply";
 import { CHANNEL_TYPES, NOTIFY_EVENTS, sendToChannel } from "../services/notify";
 import { describeProduct, loadOptions, stockIndex } from "../services/catalog";
 import { importItems, markupPrice, syncSource, testSource, type SourceRow } from "../services/upstream";
-import { adapterFor, SOURCE_TYPES } from "../upstream";
+import { adapterFor, cleanConfig, getPlugin, pluginList } from "../upstream";
 
 export const admin = new Hono<AppEnv>();
 
@@ -41,12 +42,32 @@ admin.post("/setup", async (c) => {
 
 admin.post("/login", async (c) => {
   const db = c.get("platform").db;
+  const s = await getSettings(db);
   const { username, password } = await c.req.json<{ username: string; password: string }>();
-  const user = await db.first<any>(`SELECT * FROM admins WHERE username=?`, [String(username || "").trim()]);
+  const name = String(username || "").trim();
+  const ipKey = `lg:ip:${clientIp(c)}`;
+  const userKey = await keyOf("lg:u", name);
+  // 最近 30 天在此 IP 成功登录过的，不受「按用户名锁定」影响，避免管理员被他人恶意锁死（按 IP 的失败限制仍然有效）
+  const trustKey = await keyOf("lg:trust", `${clientIp(c)}|${name}`);
+  const trusted = !!(await db.first(`SELECT 1 FROM rate_limits WHERE key=? AND locked_until > ?`, [trustKey, Date.now()]));
+  const wait = await lockedFor(db, trusted ? [ipKey] : [ipKey, userKey]);
+  if (wait) {
+    c.header("Retry-After", String(wait));
+    return c.json({ error: lockMessage(wait), code: "rate_limited" }, 429);
+  }
+  const user = await db.first<any>(`SELECT * FROM admins WHERE username=?`, [name]);
   if (!user || !(await verifyPassword(String(password || ""), user.password_hash))) {
+    const rule = rules(s).loginFails;
+    await hit(db, ipKey, rule);
+    // 按用户名的阈值放宽到 3 倍：既能挡住分布式爆破，又不容易被他人恶意锁死管理员
+    await hit(db, userKey, { ...rule, max: rule.max * 3 });
     return c.json({ error: "用户名或密码错误" }, 401);
   }
-  const s = await getSettings(db);
+  await reset(db, userKey);
+  await db.run(
+    `INSERT INTO rate_limits (key, count, window_start, locked_until) VALUES (?, 0, ?, ?) ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start, locked_until=excluded.locked_until`,
+    [trustKey, Date.now(), Date.now() + 30 * 24 * 3600_000],
+  );
   return c.json({ token: await issueAdminToken(user.id, s.jwt_secret) });
 });
 
@@ -563,7 +584,7 @@ admin.post("/orders/:id/retry", async (c) => {
 
 /* ---------------- 货源管理 ---------------- */
 
-admin.get("/upstream/meta", (c) => c.json(Object.entries(SOURCE_TYPES).map(([value, t]) => ({ value, ...t }))));
+admin.get("/upstream/plugins", (c) => c.json(pluginList()));
 
 admin.get("/upstream/sources", async (c) => {
   const rows = await c.get("platform").db.all<any>(
@@ -575,19 +596,19 @@ admin.get("/upstream/sources", async (c) => {
 admin.post("/upstream/sources", async (c) => {
   const db = c.get("platform").db;
   const b = await c.req.json<any>();
-  const type = String(b.type || "") as keyof typeof SOURCE_TYPES;
-  const def = SOURCE_TYPES[type];
-  if (!def) return c.json({ error: "未知的货源类型" }, 400);
+  const plugin = getPlugin(String(b.type || ""));
+  if (!plugin) return c.json({ error: "请选择货源插件" }, 400);
   const baseUrl = String(b.base_url || "").trim().replace(/\/+$/, "");
   if (!/^https?:\/\/[^\s]+$/.test(baseUrl)) return c.json({ error: "请填写正确的上游地址（http:// 或 https:// 开头）" }, 400);
-  const cred: Record<string, string> = {};
-  for (const f of def.fields) {
-    const v = String(b.credentials?.[f.key] ?? "").trim();
-    if (f.required && !v) return c.json({ error: `请填写${f.label}` }, 400);
-    cred[f.key] = v;
+  let cred: Record<string, string>;
+  try {
+    cred = cleanConfig(plugin, b.credentials);
+  } catch (e: any) {
+    return c.json({ error: e.message }, 400);
   }
+  const type = plugin.id;
   const vals = [
-    String(b.name || def.name).trim().slice(0, 100), type, baseUrl, JSON.stringify(cred),
+    String(b.name || plugin.name).trim().slice(0, 100), type, baseUrl, JSON.stringify(cred),
     b.markup_type === "fixed" ? "fixed" : "percent", Math.max(0, toInt(b.markup_value)), b.enabled === false || b.enabled === 0 ? 0 : 1,
   ];
   if (b.id) await db.run(`UPDATE upstream_sources SET name=?, type=?, base_url=?, credentials=?, markup_type=?, markup_value=?, enabled=? WHERE id=?`, [...vals, toInt(b.id)]);

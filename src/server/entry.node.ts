@@ -9,6 +9,7 @@ import { createApp } from "./app";
 import { ensureSchema, normalizeParam } from "./db";
 import type { DB, Platform } from "./platform";
 import { expireOrders } from "./services/order";
+import { cleanupRateLimits } from "./services/ratelimit";
 import { processUpstreamQueue } from "./services/fulfill";
 import { syncDueSources } from "./services/upstream";
 
@@ -99,6 +100,7 @@ app.get("*", (c) => c.html(indexHtml()));
 await ensureSchema(db, schemaKey);
 setInterval(() => {
   expireOrders(db).catch((e) => console.error(e));
+  cleanupRateLimits(db).catch((e) => console.error(e));
   processUpstreamQueue(platform).catch((e) => console.error(e));
   syncDueSources(platform).catch((e) => console.error(e));
 }, 60_000);

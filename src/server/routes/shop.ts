@@ -6,9 +6,9 @@ import { markPaid } from "../services/order";
 import { describeProduct, loadOptions, resolveSelection, stockIndex } from "../services/catalog";
 import { getSettings, PUBLIC_KEYS } from "../services/settings";
 import { turnstileEnabled, verifyTurnstile } from "../services/turnstile";
-import { CALLBACK_SIGN_PATH, dnSign } from "../upstream/dujiaonext";
+import { getPlugin, pluginContext } from "../upstream";
+import { hashQueryPassword, hit, keyOf, lockedFor, lockMessage, reset, rules, verifyQueryPassword } from "../services/ratelimit";
 import { fulfillParts } from "../services/fulfill";
-import { timingSafeEqual as safeEq } from "../services/auth";
 import { genOrderNo, isEmail, now, parseWholesale, toInt } from "../services/util";
 
 export function clientIp(c: Context<any>) {
@@ -28,6 +28,11 @@ async function siteBase(c: Context<AppEnv>) {
 }
 
 export const shop = new Hono<AppEnv>();
+
+function tooMany(c: Context, seconds: number) {
+  c.header("Retry-After", String(seconds));
+  return c.json({ error: lockMessage(seconds), code: "rate_limited", retry_after: seconds }, 429);
+}
 
 shop.get("/site", async (c) => {
   const db = c.get("platform").db;
@@ -88,8 +93,14 @@ shop.get("/products/:id", async (c) => {
 shop.post("/coupons/check", async (c) => {
   const db = c.get("platform").db;
   const { code, product_id } = await c.req.json<{ code: string; product_id: number }>();
+  const ipKey = `cp:ip:${clientIp(c)}`;
+  const wait = await lockedFor(db, [ipKey]);
+  if (wait) return tooMany(c, wait);
   const coupon = await findCoupon(db, code, product_id);
-  if (!coupon) return c.json({ error: "优惠码无效或已用完" }, 400);
+  if (!coupon) {
+    await hit(db, ipKey, rules(await getSettings(db)).couponFails);
+    return c.json({ error: "优惠码无效或已用完" }, 400);
+  }
   return c.json({ type: coupon.type, value: coupon.value });
 });
 
@@ -140,8 +151,14 @@ shop.post("/orders", async (c) => {
   let couponId: number | null = null;
   let couponCode = "";
   if (body.coupon) {
+    const ipKey = `cp:ip:${clientIp(c)}`;
+    const wait = await lockedFor(db, [ipKey]);
+    if (wait) return tooMany(c, wait);
     const coupon = await findCoupon(db, String(body.coupon), productId);
-    if (!coupon) return c.json({ error: "优惠码无效或已用完" }, 400);
+    if (!coupon) {
+      await hit(db, ipKey, rules(s).couponFails);
+      return c.json({ error: "优惠码无效或已用完" }, 400);
+    }
     discount = coupon.type === "percent" ? Math.floor((subtotal * coupon.value) / 100) : coupon.value;
     discount = Math.min(discount, subtotal);
     if (coupon.remaining > 0) {
@@ -167,7 +184,7 @@ shop.post("/orders", async (c) => {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?)`,
     [
       orderNo, p.id, sel.label, quantity, unit, discount, total, couponId, couponCode,
-      contact, queryPassword, buyerInput, channel?.id ?? null, channel?.name ?? "",
+      contact, await hashQueryPassword(queryPassword, s.jwt_secret), buyerInput, channel?.id ?? null, channel?.name ?? "",
       clientIp(c), now(), now() + expireMin * 60_000, sel.snapshot,
     ],
   );
@@ -250,48 +267,76 @@ shop.post("/orders/:no/pay", async (c) => {
 
 shop.post("/orders/query", async (c) => {
   const db = c.get("platform").db;
+  const s = await getSettings(db);
+  const r = rules(s);
   const { keyword, password } = await c.req.json<{ keyword: string; password?: string }>();
-  const kw = String(keyword || "").trim();
+  const kw = String(keyword || "").trim().slice(0, 200);
   if (!kw) return c.json({ error: "请输入订单号或联系方式" }, 400);
-  const rows = await db.all<any>(
-    `SELECT * FROM orders WHERE order_no=? OR contact=? ORDER BY id DESC LIMIT 20`,
-    [kw, kw],
-  );
+  const ip = clientIp(c);
+  const ipKey = `qf:ip:${ip}`;
+  const kwKey = await keyOf("qf:kw", kw);
+
+  // ① 请求频率（无论成功失败都计数）
+  if (await hit(db, `qr:ip:${ip}`, r.queryRequests)) return tooMany(c, await lockedFor(db, [`qr:ip:${ip}`]));
+  // ② 失败锁定：按 IP，以及按查询的订单号/联系方式（防止分布式爆破同一个订单）
+  const wait = await lockedFor(db, [ipKey, kwKey]);
+  if (wait) return tooMany(c, wait);
+
+  const rows = await db.all<any>(`SELECT * FROM orders WHERE order_no=? OR contact=? ORDER BY id DESC LIMIT 20`, [kw, kw]);
   const pwd = String(password || "");
-  const result = [];
+  const authorized: any[] = [];
+  let needPassword = 0;
+  let wrongPassword = false;
   for (const o of rows) {
-    const authorized = o.query_password ? o.query_password === pwd : o.order_no === kw || o.contact === kw;
-    result.push(await publicOrder(c, o, authorized));
+    if (o.query_password) {
+      if (await verifyQueryPassword(o.query_password, pwd, s.jwt_secret)) authorized.push(o);
+      else {
+        needPassword++;
+        if (pwd) wrongPassword = true;
+      }
+    } else {
+      authorized.push(o);
+    }
   }
-  return c.json({ orders: result });
+
+  // 没找到、全部未通过、或密码错误都算一次失败（即使同一联系方式下有无需密码的订单，猜密码也会被计数）
+  const failed = rows.length === 0 || authorized.length === 0 || wrongPassword;
+  if (failed) {
+    const lockedIp = await hit(db, ipKey, r.queryFails);
+    const lockedKw = await hit(db, kwKey, r.queryFails);
+    if ((lockedIp || lockedKw) && !authorized.length) return tooMany(c, await lockedFor(db, [ipKey, kwKey]));
+  } else {
+    await reset(db, kwKey);
+  }
+
+  const result = [];
+  for (const o of authorized) result.push(await publicOrder(c, o, true));
+  // 未通过验证的订单不返回任何详情，只告诉买家有几个订单需要密码
+  return c.json({ orders: result, need_password: needPassword });
 });
 
 /**
- * Dujiao-Next 上游的发货回调。验证签名后不直接信任回调内容，而是立即向上游查询订单再发货。
+ * 货源插件的上游回调：由插件校验签名并给出上游订单号；系统不直接信任回调内容，而是立即向上游查询订单再发货。
  */
 shop.post("/upstream/callback/:sourceId", async (c) => {
   const platform = c.get("platform");
   const db = platform.db;
-  const src = await db.first<any>(`SELECT * FROM upstream_sources WHERE id=? AND type='dujiaonext'`, [toInt(c.req.param("sourceId"))]);
-  if (!src) return c.json({ ok: false }, 404);
-  const cred = JSON.parse(src.credentials || "{}");
+  const src = await db.first<any>(`SELECT * FROM upstream_sources WHERE id=?`, [toInt(c.req.param("sourceId"))]);
+  const plugin = src && getPlugin(src.type);
+  if (!src || !plugin?.callback) return c.json({ ok: false }, 404);
   const raw = await c.req.text();
-  const ts = c.req.header("dujiao-next-timestamp") || "";
-  const sig = c.req.header("dujiao-next-signature") || "";
-  if (c.req.header("dujiao-next-api-key") !== cred.api_key || Math.abs(Date.now() / 1000 - Number(ts)) > 300 || !safeEq(sig, dnSign(cred.api_secret, "POST", CALLBACK_SIGN_PATH, ts, raw))) {
-    return c.json({ ok: false, error: "invalid signature" }, 401);
-  }
-  const body = JSON.parse(raw || "{}");
+  const r = await plugin.callback(pluginContext(src), { header: (n: string) => c.req.header(n), body: raw }).catch(() => null);
+  if (!r) return c.json({ ok: false, error: "invalid signature" }, 401);
   const part = await db.first<any>(
     `SELECT p.* FROM order_parts p JOIN upstream_bindings b ON b.id = p.binding_id WHERE b.source_id=? AND p.remote=?`,
-    [src.id, String(body.order_id ?? "")],
+    [src.id, r.remote],
   );
   if (part && part.status === "pending") {
     await db.run(`UPDATE order_parts SET next_at=0 WHERE id=?`, [part.id]);
     const order = await db.first<any>(`SELECT * FROM orders WHERE id=?`, [part.order_id]);
     if (order?.status === "paid") platform.waitUntil(fulfillParts(platform, order, null, requestOrigin(c)));
   }
-  return c.json({ ok: true });
+  return c.json(r.reply ?? { ok: true });
 });
 
 /** 支付回调（异步通知） */

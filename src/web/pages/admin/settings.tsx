@@ -85,6 +85,27 @@ export default function SettingsPage() {
       </Card>
       <Card>
         <CardHeader>
+          <CardTitle>防爆破</CardTitle>
+          <CardDescription>
+            始终开启，与是否开启人机验证无关。在设定时间内失败次数达到上限后，对应的 IP（以及被查询的订单号/邮箱、被尝试的管理员用户名）会被锁定一段时间。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <RateRow title="订单查询" desc="查询不到订单、或查询密码错误都算失败；按 IP 和被查询的订单号 / 联系方式分别计数" s={s} set={set} prefix="rl_query" />
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground w-20 shrink-0">查询频率</span>
+            每个 IP 每分钟最多查询
+            <Input type="number" min={1} className="h-8 w-20" value={s.rl_query_rpm} onChange={set("rl_query_rpm")} />次
+          </div>
+          <RateRow title="后台登录" desc="密码错误算失败；按 IP 计数，另按用户名以 3 倍阈值计数。最近 30 天在同一 IP 成功登录过的管理员不受用户名锁定影响，避免被他人恶意锁死" s={s} set={set} prefix="rl_login" />
+          <RateRow title="优惠码" desc="校验或下单时优惠码无效算失败，按 IP 计数，防止枚举优惠码" s={s} set={set} prefix="rl_coupon" />
+          <p className="text-muted-foreground text-xs">
+            Docker 部署在反向代理之后时，请设置环境变量 TRUST_PROXY=1，否则所有访客会被识别为同一个 IP 而一起被锁定。
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
           <CardTitle>邮件通知（SMTP）</CardTitle>
           <CardDescription>用于向买家发送卡密、向管理员发送待处理订单提醒</CardDescription>
         </CardHeader>
@@ -120,6 +141,20 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+function RateRow({ title, desc, s, set, prefix }: { title: string; desc: string; s: Record<string, string>; set: (k: string) => (e: { target: { value: string } }) => void; prefix: string }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="w-20 shrink-0 font-medium">{title}</span>
+        <Input type="number" min={1} className="h-8 w-20" value={s[`${prefix}_window`]} onChange={set(`${prefix}_window`)} />分钟内失败
+        <Input type="number" min={1} className="h-8 w-20" value={s[`${prefix}_max_fails`]} onChange={set(`${prefix}_max_fails`)} />次，锁定
+        <Input type="number" min={1} className="h-8 w-20" value={s[`${prefix}_lock`]} onChange={set(`${prefix}_lock`)} />分钟
+      </div>
+      <p className="text-muted-foreground pl-[5.5rem] text-xs">{desc}</p>
     </div>
   );
 }

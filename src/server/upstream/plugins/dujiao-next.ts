@@ -1,7 +1,8 @@
 import { createHash, createHmac } from "node:crypto";
 import { marked } from "marked";
-import { pick, specLabel } from "../../shared/dujiaonext";
-import { absUrl, HttpError, isTransient, yuanToCents, type PurchaseResult, type UpstreamAdapter, type UpstreamItem } from "./types";
+import { pick, specLabel } from "../../../shared/dujiaonext";
+import { timingSafeEqual } from "../../services/auth";
+import { absUrl, HttpError, isTransient, yuanToCents, type PurchaseResult, type UpstreamAdapter, type UpstreamItem, type UpstreamPlugin } from "../types";
 
 /**
  * Dujiao-Next 上游对接协议（/api/v1/upstream）
@@ -133,3 +134,28 @@ export function dujiaoNextAdapter(baseUrl: string, cred: Record<string, string>)
     },
   };
 }
+
+export const dujiaoNextPlugin: UpstreamPlugin = {
+  id: "dujiaonext",
+  name: "Dujiao-Next",
+  version: "1.0.0",
+  description: "对接 Dujiao-Next（独角数卡 Next）站点的上游开放 API，协议版本 1.0",
+  help: "在上游用户中心「API」申请对接权限，上游审核通过后生成密钥（Secret 只显示一次）。采购从你在上游的钱包余额扣款；上游异步发货，系统会自动轮询，站点地址为 https 时还会接收上游回调。",
+  homepage: "https://github.com/dujiao-next/dujiao-next",
+  baseUrlPlaceholder: "https://upstream.example.com",
+  fields: [
+    { key: "api_key", label: "API Key", required: true },
+    { key: "api_secret", label: "API Secret", type: "password", required: true },
+  ],
+  features: { callback: true, asyncDelivery: true },
+  create: ({ baseUrl, config }) => dujiaoNextAdapter(baseUrl, config),
+  async callback({ config }, req) {
+    const ts = req.header("dujiao-next-timestamp") || "";
+    const sig = req.header("dujiao-next-signature") || "";
+    if (req.header("dujiao-next-api-key") !== config.api_key) return null;
+    if (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return null;
+    if (!timingSafeEqual(sig, dnSign(config.api_secret, "POST", CALLBACK_SIGN_PATH, ts, req.body))) return null;
+    const body = JSON.parse(req.body || "{}");
+    return { remote: String(body.order_id ?? ""), reply: { ok: true } };
+  },
+};

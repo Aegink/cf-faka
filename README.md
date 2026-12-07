@@ -170,7 +170,9 @@ Dujiao-Next（Go 版）只支持 SQLite 和 PostgreSQL，不支持 MySQL，所�
 
 把其他站点当作货源：买家在你这里付款后，系统自动用你在上游的余额采购，并把卡密发给买家。
 
-| 上游类型 | 需要的凭证 | 说明 |
+每种上游协议都是一个**货源插件**，内置三个：
+
+| 插件 | 需要的凭证 | 说明 |
 | --- | --- | --- |
 | Dujiao-Next | API Key、API Secret | 在上游用户中心申请 API 对接，审核通过后生成密钥。上游异步发货，系统会自动轮询；如果设置了 https 的「站点地址」，还会接收上游回调，发货更快 |
 | 异次元发卡 | 商户 ID、商户密钥 | 上游用户中心可以看到。支持「种类」商品（每个种类作为一个可采购条目），暂不支持带 SKU 的商品 |
@@ -180,7 +182,7 @@ Dujiao-Next（Go 版）只支持 SQLite 和 PostgreSQL，不支持 MySQL，所�
 
 使用步骤：
 
-1. 后台 →「货源管理」→ 添加货源，填写上游地址和凭证，设置**加价规则**（按百分比或固定加价），点「测试连接」查看余额。
+1. 后台 →「货源管理」→ 添加货源，在下拉框中**选择货源插件**（上游站点使用的系统），填写上游地址和凭证，设置**加价规则**（按百分比或固定加价），点「测试连接」查看余额。右上角「货源插件」可以查看已安装的插件。
 2. **一键导入**：点「浏览商品」，勾选一个或多个上游商品导入到某个分类。售价按加价规则计算，并自动跟随进价。
 3. **绑定已有商品**：在商品的「规格与货源」里，把商品本身或某个规格、附加项绑定到一个或多个货源。
 4. **多货源容灾**：同一个目标可以绑定多个货源，并调整顺序。系统按顺序采购：余额不足、无库存、商品下架等明确失败会**立即切换下一个货源**；网络错误、限流等临时错误会在同一个货源上按退避间隔重试。
@@ -188,6 +190,49 @@ Dujiao-Next（Go 版）只支持 SQLite 和 PostgreSQL，不支持 MySQL，所�
 6. 所有货源都失败时，订单保持「待发货」，并推送「上游采购失败」。处理后在订单详情点「重新采购」。
 
 每次采购都使用唯一的幂等单号，网络超时后重试不会重复扣上游的钱。
+
+### 开发货源插件
+
+想对接其他系统？新增一个插件即可，不需要改动订单、同步、容灾等逻辑。
+
+1. 在 `src/server/upstream/plugins/` 下新建文件，导出一个 `UpstreamPlugin`：
+
+```ts
+import type { UpstreamPlugin } from "../types";
+
+export const myPlugin: UpstreamPlugin = {
+  id: "my-system",            // 唯一标识，保存在货源记录中，发布后不要修改
+  name: "某某发卡",
+  version: "1.0.0",
+  description: "一句话介绍，显示在下拉框下方",
+  help: "告诉用户去上游哪里获取凭证、怎么扣款",
+  fields: [                   // 后台表单按这里自动生成并校验
+    { key: "token", label: "API Token", type: "password", required: true },
+    { key: "mode", label: "模式", type: "select", default: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+  ],
+  create: ({ baseUrl, config }) => ({
+    async test() { return { name: "上游站点名", balance: "100.00" }; },
+    async catalog() { return [/* UpstreamItem[]：ref、name、cost（分）、stock（-1 不限）… */]; },
+    async purchase(input) { /* 用 input.orderNo 作为幂等单号下单 */ return { state: "delivered", content: "卡密", remote: "上游单号" }; },
+    async query(input) { /* 查询 input.remote 的发货结果 */ return { state: "pending", remote: input.remote }; },
+  }),
+  // 可选：上游会回调通知时，校验签名并返回上游单号
+  // async callback({ config }, req) { return { remote: "上游单号" }; },
+};
+```
+
+2. 在 `src/server/upstream/index.ts` 的 `PLUGINS` 数组中加入它，重新部署后就会出现在下拉框里。
+
+`purchase` / `query` 的返回值决定后续处理：
+
+| 返回 | 含义 | 系统的处理 |
+| --- | --- | --- |
+| `delivered` | 已拿到卡密 | 发货 |
+| `pending` | 上游已接单、还没发货 | 定时调用 `query` 查询 |
+| `retry` | 临时错误（网络、限流） | 在同一个货源上按退避间隔重试 |
+| `failed` | 明确失败（余额不足、缺货、下架） | 立即切换下一个货源 |
+
+完整的类型定义和注释见 `src/server/upstream/types.ts`，内置插件可以作为参考。
 
 ## 推送管理
 
@@ -271,7 +316,8 @@ src/
     services/           订单与发货（order / fulfill）、规格与库存（catalog）、货源（upstream）、
                         供货（supply）、推送（notify）、邮件、设置、鉴权、人机验证
     payments/           epay.ts、alipay.ts、epusdt.ts
-    upstream/           上游对接协议：dujiaonext.ts、acgfaka.ts、cffaka.ts
+    upstream/           货源插件：types.ts 插件接口、index.ts 插件注册表、
+                        plugins/ 下的 dujiao-next.ts、acg-faka.ts、cf-faka.ts
     migrate/            dujiaoka.ts、acgfaka.ts、dujiaonext.ts 迁移
   shared/               浏览器与服务端共用的 Dujiao-Next 数据映射
   web/                  React + shadcn/ui 前端
@@ -281,6 +327,12 @@ src/
 
 ## 安全说明
 
-- 订单页通过订单令牌（HMAC）访问卡密，令牌只在下单成功、支付跳转回来或查单验证通过后发放。
-- 买家下单时如果没有设置查询密码，任何人用订单号或联系方式就能查到卡密（独角数卡也是这样）。建议提醒买家设置查询密码。
-- 后台登录目前没有限制失败次数。建议使用强密码，或者用 Cloudflare Access / WAF 保护 `/admin` 和 `/api/admin`。
+- **卡密访问**：订单页通过订单令牌（HMAC）访问卡密，令牌只在下单成功、支付跳转回来或查单验证通过后发放。
+- **防爆破（始终开启）**：订单查询、后台登录、优惠码校验都有失败次数限制，在「系统设置 → 防爆破」中可以调整「多少分钟内失败多少次、锁定多久」，以及订单查询每个 IP 每分钟的最大次数。
+  - **订单查询**：失败按 IP 和被查询的订单号/邮箱分别计数，换 IP 也无法继续爆破同一个订单。
+  - **后台登录**：失败按 IP 计数，另按用户名以 3 倍阈值计数。最近 30 天在同一 IP 成功登录过的管理员不受用户名锁定影响，避免被他人恶意锁死。
+  - **优惠码**：校验和下单时的无效优惠码都会计数。
+- **查询结果**：查询密码以 HMAC 哈希保存，校验使用常量时间比较；没有通过验证的订单不会返回任何详情，只提示有几个订单需要查询密码。
+- **没设查询密码的订单**：买家下单时如果没有设置查询密码，凭订单号或联系方式就能查到卡密（独角数卡也是这样）。建议提醒买家设置查询密码。
+- **后台保护**：管理员请使用强密码。如果想多一层保护，可以用 Cloudflare Access 保护 `/admin` 和 `/api/admin`。
+- **Docker 部署**：在反向代理之后时请设置 `TRUST_PROXY=1`，否则防爆破会把所有访客识别为同一个 IP。
