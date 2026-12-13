@@ -14,7 +14,7 @@ import { Empty, Field, PageHeader, SimpleSelect } from "@/components/common";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/use-async";
 
-interface Driver { id: string; name: string; fields: { key: string; label: string; type?: string; options?: { value: string; label: string }[]; placeholder?: string; help?: string }[] }
+interface Driver { id: string; name: string; watch?: boolean; fields: { key: string; label: string; type?: string; options?: { value: string; label: string }[]; placeholder?: string; help?: string }[] }
 interface Channel { id?: number; name: string; driver: string; config: Record<string, string>; enabled: number | boolean; sort: number }
 
 export default function ChannelsPage() {
@@ -36,7 +36,7 @@ export default function ChannelsPage() {
 
   return (
     <div>
-      <PageHeader title="支付通道" desc="支持易支付（彩虹易支付等兼容平台）、支付宝当面付、Epusdt"
+      <PageHeader title="支付通道" desc="支持易支付（彩虹易支付等兼容平台）、支付宝当面付、Epusdt、USDT / TRX 链上收款"
         actions={<Button onClick={() => setEdit({ name: "", driver: drivers?.[0]?.id || "epay", config: {}, enabled: 1, sort: 0 })}><Plus />添加通道</Button>} />
       <Card className="py-0">
         <Table>
@@ -44,14 +44,19 @@ export default function ChannelsPage() {
           <TableBody>
             {data?.map((c) => {
               const notify = `${location.origin}/api/pay/notify/${c.id}`;
+              const watching = drivers?.find((d) => d.id === c.driver)?.watch;
               return (
                 <TableRow key={c.id}>
                   <TableCell className="font-medium">{c.name}</TableCell>
                   <TableCell>{drivers?.find((d) => d.id === c.driver)?.name || c.driver}</TableCell>
                   <TableCell>
-                    <button className="text-muted-foreground hover:text-foreground flex items-center gap-1 font-mono text-xs" onClick={() => { navigator.clipboard.writeText(notify); toast.success("已复制"); }}>
-                      {notify}<Copy className="size-3" />
-                    </button>
+                    {watching ? (
+                      <span className="text-muted-foreground text-xs">链上监听，无需配置回调</span>
+                    ) : (
+                      <button className="text-muted-foreground hover:text-foreground flex items-center gap-1 font-mono text-xs" onClick={() => { navigator.clipboard.writeText(notify); toast.success("已复制"); }}>
+                        {notify}<Copy className="size-3" />
+                      </button>
+                    )}
                   </TableCell>
                   <TableCell>{c.sort}</TableCell>
                   <TableCell>{c.enabled ? <Badge>启用</Badge> : <Badge variant="outline">停用</Badge>}</TableCell>
@@ -82,7 +87,7 @@ export default function ChannelsPage() {
                 <SimpleSelect value={edit.driver} onChange={(v) => setEdit({ ...edit, driver: v, config: {} })} options={(drivers || []).map((d) => ({ value: d.id, label: d.name }))} />
               </Field>
               {driver?.fields.map((f) => (
-                <Field key={f.key} label={f.label} hint={f.help}>
+                <Field key={f.key} label={f.label} hint={f.help && <Linkify text={f.help} />}>
                   {f.type === "textarea" ? (
                     <Textarea rows={4} className="font-mono text-xs" value={edit.config[f.key] || ""} onChange={(e) => setEdit({ ...edit, config: { ...edit.config, [f.key]: e.target.value } })} />
                   ) : f.type === "select" ? (
@@ -101,5 +106,20 @@ export default function ChannelsPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** 把说明文字中的网址渲染成链接 */
+function Linkify({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(https?:\/\/[^\s，。；）)]+)/).map((part, i) =>
+        /^https?:\/\//.test(part) ? (
+          <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">{part}</a>
+        ) : (
+          part
+        ),
+      )}
+    </>
   );
 }

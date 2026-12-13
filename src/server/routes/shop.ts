@@ -9,6 +9,7 @@ import { turnstileEnabled, verifyTurnstile } from "../services/turnstile";
 import { getPlugin, pluginContext } from "../upstream";
 import { hashQueryPassword, hit, keyOf, lockedFor, lockMessage, reset, rules, verifyQueryPassword } from "../services/ratelimit";
 import { fulfillParts } from "../services/fulfill";
+import { watchPayments } from "../services/paywatch";
 import { genOrderNo, isEmail, now, parseWholesale, toInt } from "../services/util";
 
 export function clientIp(c: Context<any>) {
@@ -219,8 +220,16 @@ async function publicOrder(c: Context<AppEnv>, order: any, withSecret: boolean) 
 shop.get("/orders/:no", async (c) => {
   const db = c.get("platform").db;
   const s = await getSettings(db);
-  const order = await db.first<any>(`SELECT * FROM orders WHERE order_no=?`, [c.req.param("no")]);
+  let order = await db.first<any>(`SELECT * FROM orders WHERE order_no=?`, [c.req.param("no")]);
   if (!order) return c.json({ error: "订单不存在" }, 404);
+  // 链上收款等本地监听型通道：买家停留在订单页轮询时顺带查询到账（按通道节流）
+  if (order.status === "pending" && order.channel_id) {
+    const ch = await db.first<any>(`SELECT driver FROM payment_channels WHERE id=?`, [order.channel_id]);
+    if (ch && DRIVERS[ch.driver]?.watch) {
+      const n = await watchPayments(c.get("platform"), requestOrigin(c), { channelId: order.channel_id }).catch(() => 0);
+      if (n) order = (await db.first<any>(`SELECT * FROM orders WHERE id=?`, [order.id])) ?? order;
+    }
+  }
   const token = c.req.query("token") || "";
   const ok = token && timingSafeEqual(token, await orderToken(order.order_no, s.jwt_secret));
   return c.json(await publicOrder(c, order, !!ok));
@@ -257,6 +266,9 @@ shop.post("/orders/:no/pay", async (c) => {
       returnUrl: `${base}/order/${order.order_no}?token=${token}`,
       ip: clientIp(c),
       siteName: s.site_name,
+      db,
+      channelId: channel.id,
+      expiresAt: order.expires_at,
     });
     return c.json({ action });
   } catch (e: any) {
@@ -347,6 +359,12 @@ shop.all("/pay/notify/:channelId", async (c) => {
   if (!channel) return c.text("channel not found", 404);
   const driver = DRIVERS[channel.driver];
   if (!driver) return c.text("driver not found", 404);
+  // 本地监听型通道没有平台回调：请求回调地址只会触发一次到账查询（结果以链上数据为准，可用外部定时器调用）
+  if (driver.watch) {
+    const n = await watchPayments(platform, requestOrigin(c), { channelId: channel.id, interval: 5_000 });
+    return c.json({ ok: true, confirmed: n });
+  }
+  if (!driver.notify) return c.text("notify not supported", 404);
   const result = await driver.notify(JSON.parse(channel.config || "{}"), c.req.raw);
   if (!result.ok || !result.orderNo) return c.text(result.reply);
   const order = await db.first<any>(`SELECT * FROM orders WHERE order_no=?`, [result.orderNo]);

@@ -12,6 +12,7 @@ import { expireOrders } from "./services/order";
 import { cleanupRateLimits } from "./services/ratelimit";
 import { processUpstreamQueue } from "./services/fulfill";
 import { syncDueSources } from "./services/upstream";
+import { watchPayments } from "./services/paywatch";
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || "./data");
 const STATIC_DIR = path.resolve(process.env.STATIC_DIR || "./dist/client");
@@ -104,6 +105,8 @@ setInterval(() => {
   processUpstreamQueue(platform).catch((e) => console.error(e));
   syncDueSources(platform).catch((e) => console.error(e));
 }, 60_000);
+// 链上收款监听（只在有待支付订单时才会请求 TronGrid）
+setInterval(() => watchPayments(platform).catch((e) => console.error(e)), 15_000);
 
 serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`发卡系统已启动：http://localhost:${info.port}`);

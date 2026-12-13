@@ -412,6 +412,11 @@ admin.post("/channels", async (c) => {
   const b = await c.req.json<any>();
   if (!b.name) return c.json({ error: "名称不能为空" }, 400);
   if (!DRIVERS[b.driver]) return c.json({ error: "未知支付驱动" }, 400);
+  try {
+    DRIVERS[b.driver].validate?.(b.config || {});
+  } catch (e: any) {
+    return c.json({ error: e?.message || "配置有误" }, 400);
+  }
   const config = JSON.stringify(b.config || {});
   if (b.id) {
     await db.run(`UPDATE payment_channels SET name=?, driver=?, config=?, enabled=?, sort=? WHERE id=?`, [b.name, b.driver, config, b.enabled ? 1 : 0, toInt(b.sort), toInt(b.id)]);

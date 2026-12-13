@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, Download, Loader2, PackageCheck, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Download, Loader2, PackageCheck, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,11 @@ interface Order {
   expires_at: number; delivery: string; buyer_input: string; token?: string;
 }
 
-type Action = { type: "redirect"; url: string } | { type: "qrcode"; content: string; url?: string } | { type: "paid" };
+type Action =
+  | { type: "redirect"; url: string }
+  | { type: "qrcode"; content: string; url?: string }
+  | { type: "crypto"; network: string; currency: string; address: string; amount: string; expires_at: number }
+  | { type: "paid" };
 
 function Countdown({ to }: { to: number }) {
   const [left, setLeft] = useState(to - Date.now());
@@ -134,7 +138,35 @@ export default function OrderPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {action?.type === "qrcode" ? (
+            {action?.type === "crypto" ? (
+              <div className="flex flex-col items-center gap-4">
+                <div className="rounded-lg border bg-white p-4"><QRCodeSVG value={action.address} size={208} /></div>
+                <div className="w-full space-y-3 text-sm">
+                  <div className="bg-muted/50 rounded-md border p-3">
+                    <div className="text-muted-foreground mb-1 text-xs">转账金额（{action.currency} · {action.network}）</div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-2xl font-semibold text-red-600">{action.amount}</span>
+                      <CopyButton text={action.amount} label="复制金额" className="shrink-0" />
+                    </div>
+                  </div>
+                  <div className="bg-muted/50 rounded-md border p-3">
+                    <div className="text-muted-foreground mb-1 text-xs">收款地址（{action.network}）</div>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 font-mono break-all">{action.address}</span>
+                      <CopyButton text={action.address} label="复制地址" className="shrink-0" />
+                    </div>
+                  </div>
+                </div>
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertTitle>请转账精确金额 {action.amount} {action.currency}</AlertTitle>
+                  <AlertDescription>
+                    系统按金额（含小数尾数）自动识别订单，多转、少转或分多笔转账都无法自动到账。
+                    {action.currency === "USDT" ? "请通过 TRC20 网络转账，" : ""}链上确认约 1 分钟，到账后页面自动刷新。
+                  </AlertDescription>
+                </Alert>
+              </div>
+            ) : action?.type === "qrcode" ? (
               <div className="flex flex-col items-center gap-4">
                 <div className="rounded-lg border bg-white p-4"><QRCodeSVG value={action.content} size={208} /></div>
                 <p className="text-muted-foreground text-sm">请使用 {order.channel_name || "对应 App"} 扫码支付 {yuan(order.total)}</p>

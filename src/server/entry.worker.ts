@@ -6,6 +6,7 @@ import { expireOrders } from "./services/order";
 import { cleanupRateLimits } from "./services/ratelimit";
 import { processUpstreamQueue } from "./services/fulfill";
 import { syncDueSources } from "./services/upstream";
+import { watchPayments } from "./services/paywatch";
 
 interface Env {
   DB: D1Database;
@@ -76,6 +77,7 @@ export default {
   async scheduled(_event, env, ctx) {
     const platform = makePlatform(env, ctx);
     await ensureSchema(platform.db, env.DB);
+    await watchPayments(platform).catch((e) => console.error(e));
     await expireOrders(platform.db);
     await cleanupRateLimits(platform.db);
     await processUpstreamQueue(platform);

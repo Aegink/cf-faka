@@ -249,4 +249,31 @@ export const MIGRATIONS: string[][] = [
     )`,
     `CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start)`,
   ],
+  // v6：链上收款（USDT / TRX）。金额尾数混淆：同一地址同一币种下，待支付的金额互不相同，靠金额识别订单
+  [
+    `CREATE TABLE IF NOT EXISTS chain_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_no TEXT NOT NULL,
+      channel_id INTEGER NOT NULL,
+      network TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      address TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      tx_id TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      paid_at INTEGER
+    )`,
+    // amount 为链上最小单位（USDT-TRC20 与 TRX 都是 6 位小数）
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_chain_payments_amount ON chain_payments(network, currency, address, amount) WHERE status='pending'`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_chain_payments_tx ON chain_payments(network, tx_id) WHERE tx_id IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_chain_payments_order ON chain_payments(order_no)`,
+    `CREATE INDEX IF NOT EXISTS idx_chain_payments_watch ON chain_payments(channel_id, status, expires_at)`,
+    // 监听节流：每个通道记录上次查询时间，避免频繁请求 TronGrid
+    `CREATE TABLE IF NOT EXISTS chain_watch (
+      channel_id INTEGER PRIMARY KEY,
+      checked_at INTEGER NOT NULL DEFAULT 0
+    )`,
+  ],
 ];
